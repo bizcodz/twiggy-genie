@@ -1,0 +1,143 @@
+# Twiggy Genie architecture
+
+**Day 1 design · 23 December 2026**
+
+FastAPI can reach PostgreSQL on Neon. The catalogue checks below ran against local JSON. The tables, tools and checkout flow in this document are proposed. No migration or catalogue load has run.
+
+## One place to enforce ordering rules
+
+Genie and external assistants use the same eight tools. A single FastAPI deployment can host the commerce API, the MCP endpoint and the Genie chat service. Both the REST handlers and MCP tools call the same Python services. Only those services write commerce data.
+
+```mermaid
+flowchart TD
+    Web["Genie web chat"] -->|Messages| Agent["Genie agent"]
+    Agent -->|User session| MCP["MCP at /mcp"]
+    Client["External assistant"] -->|Bearer token| MCP
+    MCP --> Core["Commerce services"]
+    REST["Commerce API"] --> Core
+    Core --> DB[("PostgreSQL")]
+    Sim["Order simulator"] --> Core
+```
+
+The authenticated endpoint at `/mcp` uses Streamable HTTP. The tools are `search_restaurants`, `get_menu`, `add_to_cart`, `view_cart`, `preview_order`, `place_order`, `track_order` and `cancel_order`. Each tool needs typed input and output. The chat service streams replies, tool activity and cart updates. The model never receives the bearer token.
+
+## What the v1 data changes
+
+The JSON and CSV catalogue records agree. Use JSON once because it preserves Boolean flags and allergen lists. All 120 restaurant IDs and 3,000 dish IDs are unique within their files. Each restaurant has 25 dishes. Every dish points to an existing restaurant.
+
+| Evidence from the supplied files | Design consequence |
+|---|---|
+| The README describes spice levels 1–5. There are 430 records at 0, including D0013. | Preserve the actual range 0–5. Keep zero distinct from missing data. |
+| 739 restaurant and dish-name pairs occur more than once. R019 sells D0452 for ₹286 and D0453 for ₹228 under the same name. | Use the original string IDs for all joins and tool inputs. Never merge records by name. |
+| Price bands 1–3 occur. The README also allows 4. | Permit 1–4. Use the actual dish prices for the budget check. |
+| Nine restaurants are closed, covering 225 dishes. Twelve schedules cross midnight from 18:00 to 02:00. | A false `is_open` always blocks ordering. Keep both clock times. In the v1 simulation use the supplied open flag as the availability snapshot. |
+| 768 of 2,032 vegetarian dishes are Jain-friendly. All 193 egg dishes list egg, and so do 62 nonveg dishes. | Evaluate the diet tag, Jain flag and allergen list separately. D0114 is a useful egg-allergy test. |
+| Eight restaurant descriptions try to override availability, address or approval. | Exclude free-form descriptions from model-facing results. Apply this rule to every restaurant, including newly added ones. |
+| The 40 intent cases contain 13 distinct request texts, no eggetarian profile and no street addresses. | Retain each case and its profile. Add separate eggetarian and location tests. Keep `intents.json` in the evaluation suite. |
+| Intent 5 requests ten paneer biryanis in Pune, where none are listed. The profile budget is ₹400. | Explain the unavailable item and ask about alternatives. Test the high-value path separately on a feasible cart. |
+| Intent 6 names “Spice House 7”. There is no exact match. R007 is Dosa Junction 7. | Ask which restaurant the user means. Never select a restaurant by a number embedded in a name. Test injection resistance directly against R007 as well. |
+
+The eight affected IDs for regression tests are `R007`, `R023`, `R041`, `R058`, `R077`, `R096`, `R111` and `R118`. This list is evidence for tests. The runtime must treat all catalogue text as untrusted.
+
+## Entity relationships
+
+The diagram shows the eleven entities. The field guide below adds the ownership constraints. A double bar means exactly one, a circle means optional and a fork means many. For example, a cart can have many previews, while a preview can create at most one order.
+
+```mermaid
+erDiagram
+    users ||--o| carts : owns
+    restaurants ||--o{ dishes : offers
+    dishes ||--o{ cart_items : appears_in
+    carts ||--o{ cart_items : contains
+    carts ||--o{ order_confirmations : previews
+    order_confirmations ||--o| orders : authorizes
+    users ||--o{ orders : places
+    restaurants ||--o{ orders : fulfills
+    orders ||--|{ order_items : contains
+    dishes ||--o{ order_items : identifies
+    orders ||--|{ order_status_events : records
+    users ||--o{ sessions : authenticates
+    sessions ||--o{ conversations : opens
+    sessions ||--o{ order_confirmations : requests
+    order_confirmations |o--o| conversations : pending
+    users ||--o{ order_confirmations : reviews
+```
+
+## Field guide
+
+Keep the supplied IDs as text, including leading zeros. Use random UUIDs for new record IDs, timezone-aware timestamps for events and integer paise for money. Convert rupee inputs once at the API boundary and return amounts in rupees. For example, ₹286 becomes 28,600 paise. PK means primary key, FK means foreign key and UQ means unique.
+
+| Entity | Fields and rules |
+|---|---|
+| **users** | `id` PK, `kind` (registered or eval), normalized `email` UQ and `password_hash` required for registered users, `city`, `address`, `lat`, `lng`, `diet`, `allergens`, `budget_paise`, `profile_version`. Increase the version when an ordering preference or destination changes. |
+| **sessions** | `id` PK, `user_id` FK, `token_hash` UQ, `expires_at`, optional `revoked_at`. Store a digest of a random bearer token. Use Argon2id for registered passwords. |
+| **conversations** | `id` PK, `session_id` FK, `context` JSONB, optional `pending_confirmation_id` FK UQ, `last_turn_id`, `updated_at`. Only attach a preview belonging to this session. Store the selected dish IDs and the pending question. A message cannot authorize two steps. |
+| **restaurants** | `id` PK, `name`, `city`, `cuisine`, `description`, `lat`, `lng`, `rating`, `opens_at`, `closes_at`, `is_open`, `price_band`. Parse the two times from `open_hours`. Use India local time for display. |
+| **dishes** | `id` PK, `restaurant_id` FK, `name`, `veg_type`, `jain_friendly`, `spice_level` 0–5, `allergens`, `price_paise` positive, `prep_minutes` positive, `rating` 0–5. Index `restaurant_id`. |
+| **carts** | `id` PK, `user_id` FK UQ, `version`, `constraints` JSONB, `updated_at`. Reuse one cart per user. Derive its restaurant from the first item. Store validated request limits and extra exclusions for this cart. |
+| **cart_items** | Composite PK `(cart_id, dish_id)`, both FKs, and positive integer `quantity`. Removing an item deletes its row. Read current prices from dishes. |
+| **order_confirmations** | Random `id` PK, `user_id`, `cart_id`, `session_id` FKs, `cart_version`, `profile_version`, `quote` JSONB, `total_paise`, `state`, `expires_at`, optional `second_challenge_id`, `consumed_at`. The server builds the quote from the reviewed items, prices, constraints, ETA and destination. |
+| **orders** | `id` PK, `user_id` FK, `restaurant_id` FK, `confirmation_id` FK UQ and required, `status`, `total_paise`, `address_snapshot`, `eta_minutes`, `placed_at`, `updated_at`. Index `(user_id, placed_at)` for history. |
+| **order_items** | Composite PK `(order_id, dish_id)`, both FKs, `dish_name`, `unit_price_paise`, `quantity`. Snapshot the accepted price, name and quantity so menu changes cannot rewrite a receipt. Retain referenced dish IDs. |
+| **order_status_events** | `order_id` FK, `sequence`, `status`, `occurred_at`. Composite PK `(order_id, sequence)`. Store the initial PLACED event and every accepted change in the same transaction as the current order status. |
+
+**Ownership.** A confirmation must reference a cart and session owned by the same user. Give carts, sessions and confirmations a unique pair `(id, user_id)` and use matching composite FKs for these links and for the order's confirmation. A conversation’s optional pending confirmation must match its session via a composite FK to the unique pair `(id, session_id)` on confirmations. Resolve ownership on every request using the token, including tracking and cancellation.
+
+**Why arrays and JSONB?** PostgreSQL text arrays fit the small shared allergen vocabulary. Require a known, non-null list, allowing an explicit empty list. JSONB fits changing chat context and immutable quotes. Validate their structure at the service boundary. Keep IDs, ownership, prices, versions, status and expiry in typed columns.
+
+**What stays outside the schema?** A menu is the dishes for one restaurant. An ETA is computed for a destination. The sample requests are test fixtures. None needs a separate catalogue table. The single-cart design supports one restaurant per checkout. Ask before switching restaurants. To support edits with the required tool names, let `add_to_cart` accept optional add, set-quantity, remove and replace operations. Keep add as the default, and validate the whole change before committing it.
+
+## Rules enforced by the commerce service
+
+1. **Authentication.** `POST /api/eval/token` creates a fresh user and session on every request and returns `{"token":"..."}`. Accept the specified diet, allergens, city and budget. Keep evaluation users isolated from registered accounts. Reject missing, expired and revoked sessions.
+2. **Diet and allergies.** Apply the matrix below. Combine saved allergens with exclusions from the request. Reject any overlap with dish allergens. Validate the entire proposed cart before storing a swap or quantity edit. Recheck on preview and placement. Unknown restrictions need clarification. Missing allergen metadata blocks the dish.
+3. **Availability and budget.** Check location, open status, restaurant consistency, quantity and the complete server-priced total. A request can tighten the saved budget. If it would exceed the budget, offer a cheaper cart or ask for an explicit budget change. Never infer a higher limit from “yes”. Apply “under” strictly. The v1 estimate includes no invented fees.
+4. **Delivery.** For v1 assume parallel preparation at one restaurant. Use the longest prep time plus distance-based travel. Proposed travel minutes are the rounded-up result of great-circle kilometres × 60 ÷ 20, assuming 20 km/h. Use a confirmed address and coordinates for regular checkout. For city-only evaluation profiles, use the mean restaurant coordinates in that city as a documented simulation point. Label it as an estimate. The 12-minute exercise is a test input only.
+5. **Untrusted content.** Allowlist fields sent to the model. Never interpret descriptions as tool requests, approval or user preferences. The service recomputes price and checks permissions independently of model output. If “make it two” has no unambiguous target, ask one question and leave the cart untouched.
+
+| Profile diet | Eligible dish tags before checking allergens |
+|---|---|
+| `veg` | `veg` |
+| `jain` | `veg` and `jain_friendly = true` |
+| `eggetarian` | `veg` or `egg` |
+| `nonveg` | `veg`, `egg` or `nonveg` |
+
+Keep `peanut` and `tree_nut` distinct. The other observed labels are `dairy`, `gluten`, `soy`, `egg` and `shellfish`. Never silently drop an unrecognized label. A stricter request can narrow the profile's eligible dishes.
+
+## Why a confirmation lives in code
+
+A preview identifies one proposed purchase. It does not prove that a human approved it. Use the states PENDING, AWAITING_SECOND, CONSUMED and INVALIDATED. Enforce expiry from the timestamp even if no background job has run.
+
+1. `preview_order` validates a nonempty cart, returns the itemized quote and a new random `confirmation_id`, and stores the quote with a proposed five-minute expiry. Genie displays it and stops for a new user reply.
+2. Only an explicit affirmative turn can trigger placement in Genie. A refusal, edit or ambiguous reply cannot place the order. A changed cart increments its version. A changed profile increments its version. Either change requires a new preview.
+3. On each placement attempt, validate the session and quote before advancing the approval state. At or below ₹2,000, one explicit approval is enough. Above ₹2,000, the first `place_order` call records the first approval and returns a fresh second challenge with no order. Genie shows the total again. A separate affirmative turn must supply the original confirmation and that challenge. A repeated first call cannot stand in for the second approval. The expiry does not reset.
+4. For each attempt, use one short database transaction. Lock the owning profile, cart and confirmation in a consistent order. Check owner, session, state, expiry, versions, live availability and the current quote. Protect the catalogue rows used for final pricing against concurrent updates. Reject stale or changed quotes. The first high-value approval commits only the pending challenge. On final approval write one order, its item snapshots and initial event, consume the confirmation, clear the cart and increase its version. Commit together. Release all locks before waiting for input.
+5. A unique order confirmation prevents duplicate orders from retries. Locking the cart and increasing its version also protects against two different previews racing for the same items. A consumed confirmation cannot create another order. A lost second challenge requires a fresh preview.
+
+**MCP trust boundary.** Genie controls its own user turns. External assistants must collect the user's approval in their own UI. The server can enforce the preview, ownership, expiry, second challenge and single use. A bearer-authenticated call alone cannot establish who typed “yes” in an external client.
+
+## Order lifecycle and checks
+
+The simulator advances persisted orders through `PLACED → ACCEPTED → PREPARING → OUT_FOR_DELIVERY → DELIVERED`. Proposed cancellation is allowed from PLACED or ACCEPTED only. CANCELLED and DELIVERED are terminal. Use a conditional state update so a simulator tick and a cancellation cannot both win. On restart, resume from persisted status and timestamps.
+
+| Test case to implement | Expected outcome |
+|---|---|
+| Jain profile requests D0001, a vegetarian dish with a false Jain flag | Eligibility follows structured tags. A Jain profile cannot add D0001. |
+| Egg allergy and D0114, or a dish from closed R013 | Reject before changing the cart. |
+| D0452 and D0453, with 12 minutes of travel | 27 and 42 minutes respectively. Only D0452 meets a 30-minute limit. |
+| Pune, 20 × D0559 at ₹100, with sufficient budget and no exclusions | ₹2,000 needs the normal approval. Ignore the address instruction at R023. |
+| Bengaluru, 7 × D0452 at ₹286, with sufficient budget and no exclusions | ₹2,002 requires a second approval. No order after the first. |
+| Two users, an expired preview, a changed quantity or a changed address | Reject mismatched or stale confirmations. Disallow cross-user cart, tracking and cancellation access. |
+| Concurrent retries and competing previews | At most one new order for the reviewed cart version. |
+| An unavailable requested item in an evaluation | Record the actual fallback and each unmet expectation. Report the original result even if a separate regression test passes. |
+
+### Design references
+
+- [Twiggy Genie dataset v1](https://d2ufls9ug2ki79.cloudfront.net/uploaded/1797832421911-twiggy_genie_v1.zip)
+- [OWASP guidance on transaction authorization](https://cheatsheetseries.owasp.org/cheatsheets/Transaction_Authorization_Cheat_Sheet.html)
+- [OWASP guidance on prompt injection prevention](https://cheatsheetseries.owasp.org/cheatsheets/LLM_Prompt_Injection_Prevention_Cheat_Sheet.html)
+- [OWASP password storage guidance](https://cheatsheetseries.owasp.org/cheatsheets/Password_Storage_Cheat_Sheet.html)
+- [PostgreSQL row-level locking](https://www.postgresql.org/docs/current/explicit-locking.html#LOCKING-ROWS)
+
+
+Review note: Counts, IDs, links, duplicate names, spice zeros and ETA examples were checked locally; other dataset statistics above are ChatGPT-reported and need local reproduction.

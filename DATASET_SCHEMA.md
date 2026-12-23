@@ -47,3 +47,5 @@ Single-restaurant carts are a proposal; verify the API contract.
 ChatGPT's sample checks found no paneer biryani in Pune and no Spice House 7. Ask before substituting; test the 2,000-rupee rule with a valid cart.
 
 Plan to finish by Dec 26: Dec 24 - migration, import and commerce API tests; Dec 25 - agent, confirmation and UI; Dec 26 - run at least 25 intents end to end, fix failures, document and demo. Allow integration and regression time.
+
+Review note: ARCHITECTURE.md is the newer, fuller proposal. This earlier sketch uses separate addresses and multiple carts; resolve those differences with the single-cart, profile-address design before implementation. Neither document is an applied schema.
