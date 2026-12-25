@@ -4,12 +4,14 @@ from fastapi.responses import JSONResponse
 from sqlalchemy.exc import SQLAlchemyError
 
 from .auth import router as auth_router
+from .catalog_routes import router as catalog_router
 from .database import check_database
 
 
 app = FastAPI(title="Twiggy Genie")
 
 app.include_router(auth_router)
+app.include_router(catalog_router)
 
 
 @app.exception_handler(RequestValidationError)
