@@ -1,9 +1,32 @@
 from fastapi import FastAPI, HTTPException
+from fastapi.exceptions import RequestValidationError
+from fastapi.responses import JSONResponse
 from sqlalchemy.exc import SQLAlchemyError
 
+from .auth import router as auth_router
 from .database import check_database
 
+
 app = FastAPI(title="Twiggy Genie")
+
+app.include_router(auth_router)
+
+
+@app.exception_handler(RequestValidationError)
+async def validation_error(request, exc):
+    return JSONResponse(
+        status_code=422,
+        content={
+            "detail": [
+                {
+                    "loc": e["loc"],
+                    "type": e["type"],
+                    "msg": e["msg"]
+                }
+                for e in exc.errors()
+            ]
+        },
+    )
 
 
 @app.get("/health")
@@ -15,6 +38,11 @@ def health():
 def database_health():
     try:
         check_database()
+
     except (SQLAlchemyError, ValueError, OSError) as exc:
-        raise HTTPException(503, "PostgreSQL unavailable. Check DATABASE_URL.") from exc
+        raise HTTPException(
+            503,
+            "PostgreSQL unavailable. Check DATABASE_URL."
+        ) from exc
+
     return {"database": "connected"}
