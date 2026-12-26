@@ -23,12 +23,17 @@ class ToolFailure(Exception):
 
 def summary(name: str, data: dict) -> str:
     if name == "search_restaurants":
-        return f"{len(data['restaurants'])} matching restaurants"
+        count = len(data["restaurants"])
+        return f"{count} matching restaurant{'s' if count != 1 else ''}"
     if name == "get_menu":
-        return f"{len(data['items'])} eligible dishes"
+        count = len(data["items"])
+        return f"{count} eligible dish{'es' if count != 1 else ''}"
     if "status" in data:
         return data["status"].replace("_", " ").title()
-    return f"{sum(i['quantity'] for i in data['items'])} portions · ₹{data['total']}"
+    count = sum(i["quantity"] for i in data["items"])
+    if not count:
+        return "Empty cart"
+    return f"{count} portion{'s' if count != 1 else ''} · ₹{data['total']:,}"
 
 
 class Tools:

@@ -15,12 +15,17 @@ from ..models import Conversation, OrderConfirmation, User, UserSession
 
 class Message(BaseModel):
     model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+    use_ai: bool = Field(default=False, strict=True)
     message: str = Field(min_length=1, max_length=500)
     conversation_id: UUID | None = None
     turn_id: int = Field(default=1, ge=1, le=2_147_483_647, strict=True)
 
 
+AIStatus = Literal["local", "groq", "fallback"]
+
+
 class Reply(BaseModel):
+    planner: AIStatus = "local"
     conversation_id: UUID
     turn_id: int
     status: Literal["clarify", "options", "preview", "confirm_again", "cart",
@@ -41,6 +46,7 @@ class Turn:
     budget: int
     previous: dict
     pending: UUID | None
+    planner: AIStatus = "local"
     lease: str = field(default_factory=lambda: uuid4().hex)
     context: dict = field(default_factory=dict)
     confirmation: UUID | None = None
@@ -49,7 +55,7 @@ class Turn:
     def reply(self, status, message, **extra) -> Reply:
         return Reply(
             conversation_id=self.id, turn_id=self.number, status=status,
-            message=message, cart=self.cart, **extra,
+            message=message, cart=self.cart, planner=self.planner, **extra,
         )
 
 

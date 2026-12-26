@@ -1,10 +1,20 @@
 # Twiggy Genie
 
-A food ordering project for the Twiggy Genie challenge. The goal is to let a web assistant and external MCP clients use the same commerce tools.
+Ask Genie for food that fits your diet, budget and delivery window. You can also use the same eight ordering tools in an external MCP client. All orders are simulated. No restaurant is contacted and no money changes hands.
 
-## Phase 7 · Genie conversation API
+## Phase 8 · Web ordering and live tracking
 
-FastAPI serves health checks, authentication, evaluation tokens, restaurant search, menus, carts and simulated orders. Checkout, tracking and cancellation use the same bearer token as the catalogue. The authenticated MCP endpoint exposes the same services at `/mcp`. Genie uses those tools through the official MCP client. The web interface, public deployment and end-to-end intent evaluation suite are pending.
+The browser UI lives in [frontend](frontend). The commerce API, Genie agent, MCP server and simulator live in [backend](backend). One FastAPI service serves both folders on the same origin. Only the frontend is public as static content. The catalogue comes from PostgreSQL. The Render Blueprint is included. Public deployment and the scored evaluation on the official intents are still pending.
+
+### Walk through an order
+
+1. Open [Twiggy Genie](http://127.0.0.1:8001/) after local setup. Each new demo session starts with a fresh Bengaluru evaluation user, a vegetarian diet, a peanut exclusion and a ₹500 budget. No shared test password is required.
+2. Ask “Order something spicy under ₹300 in 30 minutes, no peanuts. I’m vegetarian.” Expand **Genie completed 5 steps** to see the result, MCP tool name and duration of each step. The browser only displays progress. Genie executes the tools on the server. Review the dish, quantity, city, estimate and total before deciding.
+3. Choose **No, keep cart** to stop checkout. Try editing a quantity or switching to **Explore**. A valid change invalidates the previous quote. Choose **Review order** to get a fresh one.
+4. Choose **Yes, place order** to simulate checkout. Track it in the conversation or open **Orders**. You can cancel while it is placed or accepted. For the second approval demo, start with an empty cart, set the budget to ₹3,000 and ask “Order seven D0452”.
+5. Choose **Sign in** or **Create account** to keep your profile, cart and orders across logins. Demo orders and carts stay with the separate demo user. Select your city to open preferences. Use a test address and city-centre coordinates for the simulation. Changing preferences requires an empty cart. An account change starts a separate chat and cart context.
+
+Use the speaker beside the latest reply for optional read-aloud where available. The microphone appears in browsers with speech recognition. If you enable it, your browser may use a speech service. Check the transcript before sending it. The site never submits dictated text automatically. The example food pictures are generated illustrations. Always refer to the catalogue fields for diet and allergen information.
 
 ## Start on Windows
 
@@ -30,6 +40,14 @@ $dataset = "C:\projects\twiggy_genie_v1"
 ```
 
 Open [Swagger UI](http://127.0.0.1:8001/docs). Check [app health](http://127.0.0.1:8001/health) and [database connectivity](http://127.0.0.1:8001/health/db).
+
+## Deploy the whole service
+
+The root [render.yaml](render.yaml) defines a Python web service launched from the repository root with `--app-dir backend`. Keep the sibling `frontend/` directory in the deployment. All browser assets are checked in. There is no Node build step. Import the Blueprint from the reviewed main branch and set `DATABASE_URL` privately in the host. Use the already migrated and seeded PostgreSQL instance or run the setup steps once against a fresh database. Startup performs no migrations or seed writes.
+
+The app adds the exact host supplied by `RENDER_EXTERNAL_HOSTNAME` and its HTTPS origin to the MCP allowlist. Keep the FastAPI lifespan enabled. Automatic deploys are off so a subsequent release can be checked before promotion. The selected [free instance](https://render.com/docs/free) can sleep after inactivity. Factor in cold starts when testing remote clients.
+
+Before sharing the deployed URL, use a private browser window to check the root page, `/health`, `/health/db`, a fresh evaluation session, a streamed preview, explicit approval, tracking and cancellation. Run MCP Inspector against the public HTTPS URL ending in `/mcp`. Never put a bearer in a query string. Verify service availability and account quotas through the judging window.
 
 ## Try a search
 
@@ -71,7 +89,15 @@ A standalone yes in response to a current preview can place a simulated order. A
 
 The default response is JSON. For streaming, send `Accept: text/event-stream` with the same POST body and bearer. The stream sends `start`, `tool_start`, `tool_end`, `delta` and `done` events. Each delta contains a text fragment. The final event carries the full reply, trace and any cart, options, preview or order for this turn. An interrupted stream can end with `error`. An absent cart snapshot means refresh via `GET /api/cart` when needed, including after placement. Quote and challenge IDs stay server-side.
 
-Genie runs locally without a model key. It uses a small TF-IDF classifier for food preferences, catalogue vocabulary and rule-based extraction for constraints and actions. It handles English ordering phrases and a few Hindi words. It has no general-purpose generative model. Ask for one dish at a time. Ambiguous or unfamiliar phrasing can require clarification. The tool trace and data come from live calls. The response text uses templates.
+The default planner runs locally using a TF-IDF preference classifier, catalogue vocabulary and exact rules for transactions. It supports English and a few Hindi words. Ask for one dish at a time. Ambiguous phrasing may lead to a clarification. Prices and availability come from MCP and checkout wording uses templates.
+
+### Optional AI suggestions
+
+1. Create a private key at [Groq Console](https://console.groq.com/keys). Set `GROQ_API_KEY` only on the server, either in the ignored `backend/.env` or the hosting service’s environment settings. Restart FastAPI. Provider quotas and costs apply.
+2. Check `GET /api/genie/capabilities` for `ai_available`. This flag indicates key configuration only. To test the provider, turn on **AI suggestions** under the message box and ask “I’d love a crisp savoury crepe under ₹300 in 30 minutes, no peanuts”. The equivalent chat request includes `"use_ai": true`.
+3. **AI suggestions · Groq** indicates Genie used a validated prediction from `openai/gpt-oss-120b`. It can interpret a craving, add filters or choose one clarifying question. Pick a listed dish to see a preview. **Using local search** indicates fallback. Check for this label before reporting live AI results.
+
+The switch starts off and resets on account changes. Eligible requests send the current message to Groq. Keep personal details out of chat. Some obvious identifiers are filtered. The server never appends saved profiles, history, tool responses or credentials to the model prompt. A lookup can only produce choices or a question. Edits, approval, cancellation and tracking use local logic. The model cannot place an order. A timeout, bad response or rate limit falls back to local search. The demo limits planner attempts to 8 per minute and 90 per rolling day per process. Use a shared rate limiter before scaling.
 
 ## Connect an MCP client
 
@@ -167,3 +193,8 @@ The Phase 6 review used MCP Inspector CLI 2.21.0 against Uvicorn over HTTP with 
 26 December 2026 · Codex implemented the eight MCP tools with the official Python SDK, added transport and database tests and checked both MCP Inspector and the Python client. The review included cross-account isolation, catalogue injection fixtures and simultaneous checkout requests.
 
 26 December 2026 · Codex built the local Genie agent, MCP client, conversation reservations and streaming chat API. Testing caught “something nice” incorrectly matching a dessert phrase. Matching phrases of the same length and adding a regression test restored the clarification. The official scored intent evaluation remains a separate deliverable.
+
+
+26 December 2026 · Codex implemented the same-origin web client, profile editing, personalized picks, streamed order updates, tests and deployment configuration. OpenAI image generation provided the mascot, basket and dish illustrations. The browser walkthrough used Chromium and an isolated seeded PostgreSQL database. Self-hosted Plus Jakarta Sans and Lucide icons are covered by [their licenses](frontend/assets/NOTICE.txt).
+
+26 December 2026 · Codex separated the frontend, improved sign-in and the MCP trace, and added opt-in Groq preference planning. The review used 44 unit tests, 60 integration tests and Chromium. Mocked provider responses exercised success and fallback. A live Groq request and official scored evaluations are still pending.

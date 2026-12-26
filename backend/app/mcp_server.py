@@ -123,10 +123,14 @@ def _settings() -> TransportSecuritySettings:
         return [v.strip() for v in os.getenv(key, "").split(",") if v.strip()]
 
     hosts = ["localhost", "127.0.0.1", "[::1]"]
+    # The platform sets this variable. Never derive the allowlist from the request.
+    render_host = os.getenv("RENDER_EXTERNAL_HOSTNAME", "").strip()
+    public = [render_host] if render_host else []
     return TransportSecuritySettings(
         enable_dns_rebinding_protection=True,
-        allowed_hosts=hosts + [h + ":*" for h in hosts] + configured("MCP_ALLOWED_HOSTS"),
-        allowed_origins=[f"http://{h}:8001" for h in hosts] + configured("MCP_ALLOWED_ORIGINS"),
+        allowed_hosts=hosts + [h + ":*" for h in hosts] + public + configured("MCP_ALLOWED_HOSTS"),
+        allowed_origins=[f"http://{h}:8001" for h in hosts]
+        + [f"https://{h}" for h in public] + configured("MCP_ALLOWED_ORIGINS"),
     )
 
 

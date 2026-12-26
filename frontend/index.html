@@ -1,0 +1,35 @@
+<!doctype html>
+<html lang="en-IN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover" />
+    <meta name="theme-color" content="#fbfafd" />
+    <title>Twiggy Genie · Food that fits you</title>
+    <link rel="icon" href="/static/assets/mark.svg" />
+    <link rel="preload" as="font" href="/static/assets/jakarta.woff2" type="font/woff2" crossorigin />
+    <link rel="preload" as="image" href="/static/assets/genie.webp" />
+    <link rel="stylesheet" href="/static/styles.css" />
+    <script type="module" src="/static/app.js"></script>
+  </head>
+  <body>
+    <a class="skip" href="#content">Skip to content</a>
+    <header>
+      <div class="wrap top">
+        <a class="brand" href="#home"
+          ><img src="/static/assets/mark.svg" alt="" />Twiggy<span>Genie</span></a
+        >
+        <nav aria-label="Main navigation"></nav>
+        <div id="account"></div>
+      </div>
+    </header>
+    <main class="wrap layout">
+      <section id="content" tabindex="-1" aria-label="Food assistant">
+        <div class="loading" role="status">Getting Genie ready…</div>
+      </section>
+      <aside id="side" aria-label="Cart and preferences"></aside>
+    </main>
+    <button id="mobileCart" data-act="cart" hidden></button>
+    <dialog id="panel" aria-labelledby="panelTitle"></dialog>
+    <div id="notice" role="status" hidden></div>
+  </body>
+</html>

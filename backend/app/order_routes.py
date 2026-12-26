@@ -1,13 +1,21 @@
+import asyncio
 from collections.abc import Iterator
 from contextlib import contextmanager
 from uuid import UUID
 
 from fastapi import APIRouter, HTTPException, Request, Response
+from fastapi.responses import StreamingResponse
+from sqlalchemy import select
+from sqlalchemy.orm import selectinload
+from starlette.concurrency import run_in_threadpool
+
+from .models import Order
+from .simulator import STEPS
 
 from .cart_rules import CartError
 from .dependencies import DB, Current
 from .order_schemas import OrderView, Placement, Preview, SecondApproval
-from .order_service import OrderError, cancel_order, place_order, preview_order, track_order
+from .order_service import OrderError, cancel_order, place_order, preview_order, receipt, track_order, utc_now
 
 
 router = APIRouter(prefix="/api/orders", tags=["Orders"])
@@ -59,3 +67,52 @@ def track(order_id: UUID, identity: Current, db: DB, response: Response) -> Orde
 def cancel(order_id: UUID, identity: Current, db: DB, response: Response) -> OrderView:
     with _transaction(db, response):
         return cancel_order(db, identity[0], order_id)
+
+
+@router.get("")
+def recent(identity: Current, db: DB, response: Response) -> list[OrderView]:
+    response.headers["Cache-Control"] = "no-store"
+    orders = db.scalars(
+        select(Order).where(Order.user_id == identity[0].id)
+        .order_by(Order.placed_at.desc(), Order.id.desc()).limit(20)
+        .options(selectinload(Order.items), selectinload(Order.events))
+    )
+    return [receipt(order) for order in orders]
+
+
+@router.get("/{order_id}/events", response_class=StreamingResponse)
+async def watch(order_id: UUID, identity: Current, db: DB, request: Request):
+    """Check ownership before sending headers. Release the connection between snapshots."""
+    user, session = identity
+
+    def snapshot():
+        with _transaction(db, Response()):
+            db.refresh(session)
+            if not session.is_active(utc_now()):
+                raise HTTPException(401, "Session expired")
+            return track_order(db, user, order_id)
+
+    first = await run_in_threadpool(snapshot)
+
+    async def events():
+        current = first
+        previous = None
+        while True:
+            if previous != current.status:
+                yield f"event: order\ndata: {current.model_dump_json()}\n\n"
+                previous = current.status
+            else:
+                yield ": heartbeat\n\n"
+            if current.status not in STEPS:
+                return
+            await asyncio.sleep(3)
+            if await request.is_disconnected():
+                return
+            try:
+                current = await run_in_threadpool(snapshot)
+            except HTTPException:
+                return
+
+    return StreamingResponse(events(), media_type="text/event-stream", headers={
+        "Cache-Control": "no-store", "X-Accel-Buffering": "no",
+    })

@@ -143,13 +143,13 @@ def _menus(db: Session, user: User, filters: Filters, restaurant_id=None) -> lis
         if filters.max_eta is not None and (eta is None or eta > filters.max_eta):
             continue
 
-        menu.items.append(DishMatch(
-            dish_id=dish.id, name=dish.name, price=dish.price_paise // 100,
-            rating=float(dish.rating), veg_type=dish.veg_type,
-            jain_friendly=dish.jain_friendly, allergens=dish.allergens,
-            spice_level=dish.spice_level, prep_minutes=dish.prep_minutes,
-            eta_minutes=eta,
-        ))
+        menu.items.append(DishMatch.model_validate({
+            "dish_id": dish.id, "name": dish.name, "price": dish.price_paise // 100,
+            "rating": float(dish.rating), "veg_type": dish.veg_type,
+            "jain_friendly": dish.jain_friendly, "allergens": dish.allergens,
+            "spice_level": dish.spice_level, "prep_minutes": dish.prep_minutes,
+            "eta_minutes": eta,
+        }))
 
     for menu in menus.values():
         menu.items.sort(key=_rank)
@@ -178,3 +178,30 @@ def get_menu(db: Session, user: User, restaurant_id: str, filters: Filters) -> M
     if not menus:
         raise LookupError("No matching restaurant in your city")
     return menus[0]
+
+
+def picks(db: Session, user: User) -> list[SearchHit]:
+    """Offer variety across dishes and restaurants, subject to the same profile filters."""
+    menus = _menus(db, user, Filters())
+    candidates = sorted(
+        ((item, menu) for menu in menus for item in menu.items),
+        key=lambda pair: (-pair[0].rating, _rank(pair[0])),
+    )
+    results = []
+    seen = set()
+    restaurants = set()
+    for theme in ("dosa", "butter masala", "biryani", "noodles", "fried rice", "jamun", ""):
+        for item, menu in candidates:
+            dish = item.name.split(" (")[0].casefold()
+            if theme not in dish or dish in seen or menu.restaurant_id in restaurants:
+                continue
+            results.append(SearchHit(
+                **menu.model_dump(exclude={"items"}), matching_count=len(menu.items), best_match=item,
+            ))
+            seen.add(dish)
+            restaurants.add(menu.restaurant_id)
+            if len(results) == 9:
+                return results
+            if theme:
+                break
+    return results

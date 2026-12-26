@@ -48,8 +48,8 @@ class GenieIntegration(TestCase):
             "message": message, "conversation_id": self.cid, "turn_id": self.number, **extra,
         })
 
-    def say(self, message, status):
-        result = self.send(message)
+    def say(self, message, status, **kwargs):
+        result = self.send(message, **kwargs)
         self.assertEqual(result.status_code, 200)
         self.assertEqual(result.headers["cache-control"], "no-store")
         self.assertTrue(self.headers["Authorization"][7:] not in result.text)
@@ -174,3 +174,44 @@ class GenieIntegration(TestCase):
         self.assertEqual(done["status"], "preview")
         self.assertEqual([e for k, e in events if k == "tool_end"], done["trace"])
         self.assertEqual("".join(e["text"] for k, e in events if k == "delta"), done["message"])
+
+    def test_home_shortcuts_offer_eligible_options_before_cart_changes(self):
+        prices = self.say("Show me options under ₹300", "options")
+        self.assertTrue(prices["options"])
+        self.assertTrue(all(d["price"] < 300 for d in prices["options"]))
+        etas = self.say("Show me options within 30 minutes", "options")
+        self.assertTrue(etas["options"])
+        self.assertTrue(all(d["eta_minutes"] <= 30 for d in etas["options"]))
+        self.assertEqual(self.say("view cart", "cart")["cart"]["items"], [])
+
+    def test_ai_options_use_mcp_and_need_explicit_selection_and_approval(self):
+        from app.genie.llm import FoodPlan
+
+        plan = FoodPlan(intent="recommend", dish="masala dosa", cuisine="", spice="",
+                        diet="nonveg", exclude=[], under_rupees=800, max_rupees=0, minutes=45)
+        with patch("app.genie.agent.interpret", return_value=plan) as planner:
+            phrase = "I'd love a crisp savoury crepe under ₹300 in 30 minutes, no peanuts"
+            result = self.say(phrase, "options", use_ai=True)
+            self.assertEqual(result["planner"], "groq")
+            self.assertEqual([t["tool"] for t in result["trace"]], ["view_cart", "search_restaurants"])
+            self.assertFalse(result["cart"]["items"])
+            self.assertTrue(result["options"])
+            self.assertTrue(all("dosa" in x["name"].lower() and x["price"] < 300 for x in result["options"]))
+            preview = self.say("the first one", "preview", use_ai=True)
+            limits = preview["cart"]["limits"]
+            self.assertEqual((limits["under"], limits["max_eta"], limits["exclude"]), (300, 30, ["peanut"]))
+            self.assertEqual(self.orders(), self.count)
+            self.say("yes", "order", use_ai=True)
+            planner.assert_awaited_once_with(phrase)
+
+    def test_ai_opt_in_and_unavailable_provider(self):
+        with patch("app.genie.agent.interpret", return_value=None) as planner:
+            self.assertEqual(self.send("show me dosa", use_ai="false").status_code, 422)
+            self.say("show me dosa", "options")
+            planner.assert_not_awaited()
+            result = self.say("order dosa", "options", use_ai=True)
+            self.assertEqual(result["planner"], "fallback")
+            self.assertFalse(result["cart"]["items"])
+            self.say("yes", "clarify", use_ai=True)
+            planner.assert_awaited_once_with("order dosa")
+            self.assertEqual(self.orders(), self.count)

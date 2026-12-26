@@ -6,6 +6,7 @@ from uuid import UUID
 from ..cart_rules import Limits, tighten
 from .client import ToolFailure, Tools
 from .language import Clarify, Intent, normalize, parse
+from .llm import interpret, refine
 from .state import Reply, Turn
 
 
@@ -167,7 +168,7 @@ async def find_food(turn: Turn, tools: Tools, plan: Intent, cart: dict) -> Reply
     return await edit(turn, tools, cart, dish_id=chosen, quantity=quantity, limits=limits.model_dump())
 
 
-async def respond(turn: Turn, tools: Tools, message: str) -> Reply:
+async def respond(turn: Turn, tools: Tools, message: str, use_ai: bool) -> Reply:
     text = normalize(message)
     if text in APPROVALS:
         return await approve(turn, tools)
@@ -232,16 +233,31 @@ async def respond(turn: Turn, tools: Tools, message: str) -> Reply:
 
     if turn.previous.get("pending_question") == "preference":
         plan.limits = tighten(Limits.model_validate(turn.previous["limits"]), plan.limits)
-    if not (plan.query or plan.restaurant or plan.filters or plan.limits.diet or plan.swap):
+    # Exact edits, approvals and order management never reach an external model.
+    if use_ai and not plan.swap and not plan.restaurant and not re.fullmatch(r"D[0-9]{4}", plan.query):
+        tools.emit("planning", {})
+        plan.browse = True
+        proposal = await interpret(message)
+        if proposal is None:
+            turn.planner = "fallback"
+        elif proposal.intent != "local":
+            turn.planner = "groq"
+            if question := refine(plan, proposal):
+                turn.context.update(question="preference", limits=plan.limits.model_dump())
+                raise Clarify(question)
+    browse_by_limit = plan.browse and any(
+        value is not None for value in (plan.limits.under, plan.limits.max_total, plan.limits.max_eta)
+    )
+    if not (plan.query or plan.restaurant or plan.filters or plan.limits.diet or plan.swap or browse_by_limit):
         turn.context.update(question="preference", limits=plan.limits.model_dump())
         raise Clarify("What would you prefer, a specific dish, a cuisine or something spicy?")
     turn.cart = await tools.call("view_cart")
     return await find_food(turn, tools, plan, turn.cart)
 
 
-async def run(turn: Turn, tools: Tools, message: str) -> Reply:
+async def run(turn: Turn, tools: Tools, message: str, *, use_ai: bool = False) -> Reply:
     try:
-        reply = await respond(turn, tools, message)
+        reply = await respond(turn, tools, message, use_ai)
     except Clarify as exc:
         reply = turn.reply("clarify", str(exc))
     except ToolFailure as exc:

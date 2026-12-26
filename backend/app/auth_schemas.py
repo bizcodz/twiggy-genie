@@ -68,7 +68,7 @@ class Profile(Input):
         ):
             raise ValueError("Expected a list of allergens")
 
-        aliases = {
+        aliases: dict[str, str] = {
             "peanuts": "peanut",
             "milk": "dairy",
             "tree_nuts": "tree_nut"
@@ -80,7 +80,7 @@ class Profile(Input):
         ]
 
         return sorted({
-            aliases.get(v, v)
+            aliases[v] if v in aliases else v
             for v in names
         })
 
@@ -93,12 +93,7 @@ class Login(Input):
     )
 
 
-class Signup(Profile, Login):
-    password: SecretStr = Field(
-        min_length=15,
-        max_length=128
-    )
-
+class DeliveryProfile(Profile):
     address: Annotated[
         str,
         StringConstraints(
@@ -130,6 +125,13 @@ class Signup(Profile, Login):
             )
 
         return self
+
+
+class Signup(DeliveryProfile, Login):
+    password: SecretStr = Field(
+        min_length=15,
+        max_length=128
+    )
 
 
 class TokenOut(BaseModel):

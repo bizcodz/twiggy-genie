@@ -11,12 +11,19 @@ from starlette.concurrency import run_in_threadpool
 from ..dependencies import Current, DB
 from .agent import run
 from .client import Emit, connect
+from .llm import configured
 from .state import Message, Reply, finish, reserve
 
 
 router = APIRouter(prefix="/api/genie", tags=["Genie"])
 PRIVATE = {"Cache-Control": "no-store", "X-Accel-Buffering": "no"}
 logger = logging.getLogger(__name__)
+
+
+@router.get("/capabilities")
+def capabilities(response: Response):
+    response.headers.update(PRIVATE)
+    return {"ai_available": configured()}
 
 
 @router.post("/chat", response_model=Reply, responses={200: {"content": {"text/event-stream": {}}}})
@@ -28,7 +35,7 @@ async def chat(body: Message, request: Request, response: Response, identity: Cu
         try:
             async with asyncio.timeout(45):
                 async with connect(request.app, request.headers["authorization"], emit) as tools:
-                    result = await run(turn, tools, body.message)
+                    result = await run(turn, tools, body.message, use_ai=body.use_ai)
         except Exception as exc:
             logger.error("Genie connection failed (%s)", type(exc).__name__)
             turn.confirmation = None

@@ -2,6 +2,7 @@ from fastapi import FastAPI, HTTPException
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from sqlalchemy.exc import SQLAlchemyError
+from fastapi.staticfiles import StaticFiles
 from starlette.routing import Route
 
 from .auth import router as auth_router
@@ -11,6 +12,7 @@ from .database import check_database
 from .genie.routes import router as genie_router
 from .order_routes import router as order_router
 from .mcp_server import MCPEndpoint, lifespan
+from .web import WEB, router as web_router
 
 
 app = FastAPI(title="Twiggy Genie", lifespan=lifespan)
@@ -21,6 +23,8 @@ app.include_router(catalog_router)
 app.include_router(order_router)
 app.include_router(cart_router)
 app.include_router(genie_router)
+app.include_router(web_router)
+app.mount("/static", StaticFiles(directory=WEB), name="static")
 
 
 @app.exception_handler(RequestValidationError)

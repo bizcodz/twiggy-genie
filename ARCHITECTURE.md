@@ -1,8 +1,8 @@
 # Twiggy Genie architecture
 
-**Phase 7 · 26 December 2026**
+**Phase 8 · 26 December 2026**
 
-The FastAPI commerce API, PostgreSQL schema, seed importer, simulator, MCP transport and Genie API are implemented. The diagram also shows the planned web client. Public deployment and intent evaluations are pending.
+The FastAPI commerce API, PostgreSQL schema, seed importer, simulator, MCP transport and Genie API are implemented. FastAPI serves the browser client and the same-origin APIs. Public deployment and intent evaluations are pending.
 
 ## One place to enforce ordering rules
 
@@ -11,6 +11,9 @@ Genie and external assistants use the same eight tools. A single FastAPI deploym
 ```mermaid
 flowchart TD
     Web["Genie web chat"] -->|Messages| Agent["Genie agent"]
+    Web -->|Menu, cart and order updates| REST
+    Agent -->|Opt-in food request| Groq["Groq preference planner"]
+    Groq -->|Validated search filters| Agent
     Agent -->|User session| MCP["MCP at /mcp"]
     Client["External assistant"] -->|Bearer token| MCP
     MCP --> Core["Commerce services"]
@@ -19,11 +22,25 @@ flowchart TD
     Sim["Order simulator"] --> Core
 ```
 
+## Web client and deployment
+
+The repository has sibling `backend/` and `frontend/` directories. FastAPI serves the page at `/` and exposes only `frontend/` under `/static`. This keeps the service deployable from the root without a frontend build. Plain JavaScript modules separate the API transport, profile form, rendering and interaction handlers. The page loads local assets and escapes catalogue and chat text. One origin avoids sending credentials to a separate frontend host. The Render Blueprint runs one Uvicorn process with the simulator in its lifespan.
+
+The browser starts an evaluation user for the demo, or switches to a registered account after sign-in. The bearer and the latest 20 chat turns are stored in tab session storage. A script running in that origin could read them, so the page restricts scripts to the same origin. Production hardening should consider an HttpOnly browser session, rate limits on demo creation and retention limits on test accounts. The signup flow supports a labelled city-centre estimate or explicit coordinates.
+
+The browser fetches draft picks from `GET /api/restaurants/picks` using the existing menu filters. Only the server computes prices, eligibility and ETA. Explicit cart edits use the authenticated REST API with the last observed cart version. Chat and review requests go to Genie over a POST event stream. The browser shows the final quote and a collapsible list of actual MCP calls. Each step has a human label, summary, tool name and elapsed milliseconds. The trace excludes arguments, bearer tokens and confirmation IDs. A first approval above ₹2,000 appears as a request for a second approval. An interrupted response is reconciled against the cart and order history without replaying a placement.
+
+`PUT /api/auth/me` locks the user and cart in the same order as a cart mutation. A non-empty cart blocks changes. The user version increments on profile edits. `GET /api/orders` returns the latest 20 receipts scoped to the authenticated user. `GET /api/orders/{order_id}/events` checks ownership before opening an event stream. It rechecks the session and reads the simulator state every three seconds, releasing the DB connection between reads. It emits changed receipts and ends at cancellation or delivery. The browser follows at most two orders concurrently. This keeps the demo simple at the cost of periodic database reads.
+
 ## Genie and conversation state
 
-The chat endpoint authenticates each message and accepts only a message, optional conversation ID and sequential turn number. The user session comes from the bearer. An in-process HTTP transport connects the official MCP client to the exact same `/mcp` route as external clients. It uses a fixed local origin, never a host provided by the user. Genie reads the authenticated budget and maintains conversation state in PostgreSQL. It uses tools for every catalogue lookup, cart operation and checkout action.
+The chat endpoint authenticates each message and accepts a message, optional conversation ID, sequential turn number and an optional strict `use_ai` boolean. The user session comes from the bearer. An in-process HTTP transport connects the official MCP client to the exact same `/mcp` route as external clients. It uses a fixed local origin, never a host provided by the user. Genie reads the authenticated budget and maintains conversation state in PostgreSQL. It uses tools for every catalogue lookup, cart operation and checkout action.
 
-The preference model builds word and character-trigram TF-IDF vectors from labelled examples at startup. Cosine similarity on one- to three-word spans identifies a cuisine or spice preference. A deterministic parser handles dish names, rupee amounts, ETA, exclusions and quantities. An open-ended request without enough information gets a single question. A request to browse returns numbered choices tied to the cart version. A specific request can edit the cart and produce a preview. The model has no authorization role. Language coverage is deliberately limited and the dish vocabulary needs updating when the catalogue expands.
+The optional Groq planner in `backend/app/genie/llm.py` accepts the current message after local command handling. The browser offers this option when a server key is configured. It defaults off and resets at account changes. Sensitive input heuristics are best effort. A seven-second deadline and a per-process request budget limit the cost of provider failures. Switching workers or restarting resets this budget.
+
+Groq returns a strict JSON search plan. Python validates fields, the catalogue vocabulary, positive limits and allowed allergens. Explicit local filters take precedence and extra limits can only tighten them. Model-assisted searches pause at a question or a versioned menu selection, including when local search takes over. A separately selected option still goes through cart validation, preview and explicit approval. Generated prose, prices, IDs and checkout commands have no role in this interface. Tool cards show only MCP operations. The planner label is separate.
+
+The local preference model builds word and character-trigram TF-IDF vectors from labelled examples at startup. Cosine similarity on one- to three-word spans identifies a cuisine or spice preference. A deterministic parser handles dish names, rupee amounts, ETA, exclusions and quantities. An open-ended request without enough information gets a single question. A request to browse returns numbered choices tied to the cart version. A specific request can edit the cart and produce a preview. The model has no authorization role. Language coverage is deliberately limited and the dish vocabulary needs updating when the catalogue expands.
 
 ```mermaid
 stateDiagram-v2

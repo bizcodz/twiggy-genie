@@ -280,3 +280,41 @@ class OrderIntegration(TestCase):
         self.assertEqual(self.count_orders(p), 0)
         self.assertEqual(self.call("cart"), cart)
         self.assertEqual(self.place(p)["status"], "PLACED")
+
+    def test_history_and_event_stream_are_private(self):
+        self.add()
+        placed = self.place(self.preview())
+        path = f"orders/{placed['order_id']}"
+        other = self.account()
+        self.assertEqual(self.call("orders", headers=other), [])
+        self.assertEqual(self.call("orders")[0]["order_id"], placed["order_id"])
+        self.call(path + "/events", headers=other, status=404)
+        self.call(path + "/cancel", {})
+        response = self.client.get("/api/" + path + "/events", headers=self.headers)
+        self.assertTrue(response.headers["content-type"].startswith("text/event-stream"))
+        self.assertIn("event: order", response.text)
+        self.assertIn('"status":"CANCELLED"', response.text)
+        self.assertNotIn("confirmation_id", response.text)
+
+    def test_profile_edits_preserve_cart_constraints_and_ownership(self):
+        other = self.account()
+        data = {"city": "Mumbai", "diet": "jain", "budget": 150, "allergens": ["milk"]}
+        self.add()
+        edit = self.client.put("/api/auth/me", headers=self.headers, json=data)
+        self.assertEqual(edit.status_code, 409)
+        self.assertEqual(self.call("cart")["items"][0]["dish_id"], "D0452")
+        changed = self.client.put("/api/auth/me", headers=other, json=data)
+        self.assertEqual(changed.status_code, 200)
+        self.assertEqual(changed.json()["allergens"], ["dairy"])
+        self.assertEqual(self.call("auth/me")["city"], "Bengaluru")
+        self.assertEqual(self.call("restaurants/picks", headers=other), [])
+        data["budget"] = 300
+        self.assertEqual(self.client.put("/api/auth/me", headers=other, json=data).status_code, 200)
+        picks = self.call("restaurants/picks", headers=other)
+        self.assertTrue(picks)
+        for hit in picks:
+            item = hit["best_match"]
+            self.assertEqual(hit["city"], "Mumbai")
+            self.assertTrue(item["jain_friendly"])
+            self.assertLessEqual(item["price"], 300)
+            self.assertNotIn("dairy", item["allergens"])

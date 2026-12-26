@@ -2,7 +2,7 @@ from typing import Annotated
 
 from fastapi import APIRouter, HTTPException, Path, Query
 
-from .catalog import CatalogError, Filters, Menu, SearchHit, get_menu, search_restaurants
+from .catalog import CatalogError, Filters, Menu, SearchHit, get_menu, picks, search_restaurants
 from .dependencies import Current, DB
 
 
@@ -33,3 +33,8 @@ def menu(
         raise HTTPException(404, "No matching restaurant in your city") from exc
     except CatalogError as exc:
         raise HTTPException(422, str(exc)) from exc
+
+
+@router.get("/picks")
+def recommendations(identity: Current, db: DB) -> list[SearchHit]:
+    return picks(db, identity[0])
