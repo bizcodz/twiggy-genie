@@ -2,16 +2,18 @@ from fastapi import FastAPI, HTTPException
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from sqlalchemy.exc import SQLAlchemyError
+from starlette.routing import Route
 
 from .auth import router as auth_router
 from .cart_routes import router as cart_router
 from .catalog_routes import router as catalog_router
 from .database import check_database
 from .order_routes import router as order_router
-from .simulator import lifespan
+from .mcp_server import MCPEndpoint, lifespan
 
 
 app = FastAPI(title="Twiggy Genie", lifespan=lifespan)
+app.router.routes.append(Route("/mcp", MCPEndpoint(), methods=["GET", "POST", "DELETE"]))
 
 app.include_router(auth_router)
 app.include_router(catalog_router)

@@ -2,9 +2,9 @@
 
 A food ordering project for the Twiggy Genie challenge. The goal is to let a web assistant and external MCP clients use the same commerce tools.
 
-## Phase 5 · Checkout and orders
+## Phase 6 · Streamable HTTP MCP server
 
-FastAPI serves health checks, authentication, evaluation tokens, restaurant search, menus, carts and simulated orders. Checkout, tracking and cancellation use the same bearer token as the catalogue. MCP, Genie and the intent evaluation suite are next.
+FastAPI serves health checks, authentication, evaluation tokens, restaurant search, menus, carts and simulated orders. Checkout, tracking and cancellation use the same bearer token as the catalogue. The authenticated MCP endpoint exposes the same services at `/mcp`. Genie, the web interface, deployment and intent evaluations are pending.
 
 ## Start on Windows
 
@@ -45,6 +45,31 @@ In Swagger, run `POST /api/eval/token` with the following body. Each request cre
 Prices in requests and responses use whole rupees. The service compares integer paise internally. `under` excludes the limit and `max_price` includes it. Both respect the saved budget. Repeat `exclude` to add allergens to the profile restrictions for this request.
 
 ETA combines preparation time and travel at a simulated 20 km/h. Evaluation users get an estimate based on the mean restaurant coordinates in their city. Registered users without coordinates can browse with a null ETA, but filtering by time requires coordinates.
+
+## Connect an MCP client
+
+Start FastAPI with its default lifespan enabled. Use **Streamable HTTP** and the exact endpoint `http://127.0.0.1:8001/mcp` for local development. For a hosted instance, use its HTTPS origin followed by `/mcp`. The public deployment is pending.
+
+1. Obtain a fresh token with `POST /api/eval/token` and the JSON profile above, or use the token returned by normal login. Sessions last up to 24 hours and logout revokes them.
+2. In MCP Inspector, choose HTTP and supply the URL and a private `Authorization` header with value `Bearer <token>`. Use the same header for every request. Keep the token out of URLs, chat prompts, tool arguments and version control.
+3. Connect and list tools. The server returns eight typed contracts. The table below shows an example session using the profile above. Replace placeholders with actual IDs from the preceding calls in the same session. Only place or cancel on an explicit request.
+
+| Tool | Example arguments | What to check |
+| --- | --- | --- |
+| `search_restaurants` | `{"min_spice":4,"under":300,"max_eta":30}` | Four matching restaurants. The first is R085. |
+| `get_menu` | `{"restaurant_id":"R085","min_spice":4,"under":300,"max_eta":30}` | D2114 costs ₹272 and takes 19 minutes. |
+| `add_to_cart` | `{"dish_id":"D2114","expected_version":0,"limits":{"under":300,"max_eta":30}}` | One serving, version 1. |
+| `view_cart` | `{}` | The same total as the commerce API. |
+| `preview_order` | `{}` | Display the itemized preview and wait for approval. |
+| `place_order` | `{"confirmation_id":"<from preview>"}` | Either a receipt or another approval challenge for totals above ₹2,000. |
+| `track_order` | `{"order_id":"<from receipt>"}` | The order status and event history. |
+| `cancel_order` | `{"order_id":"<from receipt>"}` | Allowed until preparation starts, 45 seconds into the demo. |
+
+Success returns a JSON object as `structuredContent` and the equivalent JSON in text. On a tool error, inspect `isError` and the text JSON's `code` and `message`. A missing, expired or revoked bearer gets HTTP 401. Never retry a cart addition blindly.
+
+The server uses stateless JSON responses. The SDK sends `Accept: application/json, text/event-stream` and `Content-Type: application/json` for POST. A plain browser GET is not a connectivity test. An authenticated GET returns 405 because there is no standalone event stream.
+
+Local loopback hosts are enabled by default. For deployment, set `MCP_ALLOWED_HOSTS` to the public host name, including any nonstandard port. Set `MCP_ALLOWED_ORIGINS` to trusted full origins such as `https://orders.example.org` if the client sends Origin. Both accept comma-separated entries. Preserve Host and Authorization at the HTTPS proxy. Do not use wildcards.
 
 ## Try a cart edit
 
@@ -91,12 +116,16 @@ The simulator starts with the API and wakes up after placement. Demo transitions
 
 ## Run backend tests
 
-From `backend`, use a dedicated test database migrated and seeded with the v1 dataset. The integration suite uses FastAPI's test client and needs no running server. Authentication, cart and order tests roll back their writes. Catalogue tests use read-only transactions.
+From `backend`, use a dedicated test database migrated and seeded with the v1 dataset. The integration suite uses FastAPI's test client and needs no running server. Authentication, cart, order and MCP integration tests roll back their writes. The MCP suite uses the official Python client against the ASGI app. Catalogue tests use read-only transactions.
 
 ```powershell
 .\.venv\Scripts\python.exe -m unittest discover -s tests -p "test_*.py" -v
 .\.venv\Scripts\python.exe -m unittest discover -s tests -p "integration_*.py" -v
 ```
+
+### MCP verification
+
+The Phase 6 review used MCP Inspector CLI 2.21.0 against Uvicorn over HTTP with disposable PostgreSQL 16. All eight tools ran across 28 calls, including intentional rejections. A separate concurrency check raced eight pairs of placement requests and observed eight orders. These are protocol and commerce tests. The official natural-language intent evaluation is still pending.
 
 ## AI usage log
 
@@ -107,3 +136,5 @@ From `backend`, use a dedicated test database migrated and seeded with the v1 da
 26 December 2026 · Codex implemented and tested cart validation, persistence, transaction handling and preview invalidation. The review included concurrent HTTP requests against disposable PostgreSQL 16 and a read-only check of the Neon schema and catalogue counts.
 
 26 December 2026 · Codex implemented checkout, order tracking, cancellation and the status simulator. Tests covered expired approvals, cross-user and cross-session attempts, competing requests, receipt snapshots, rollback and the ₹2,000 boundary.
+
+26 December 2026 · Codex implemented the eight MCP tools with the official Python SDK, added transport and database tests and checked both MCP Inspector and the Python client. The review included cross-account isolation, catalogue injection fixtures and simultaneous checkout requests.

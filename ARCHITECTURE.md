@@ -1,8 +1,8 @@
 # Twiggy Genie architecture
 
-**Day 1 design · 23 December 2026**
+**Phase 6 · 26 December 2026**
 
-FastAPI can reach PostgreSQL on Neon. The catalogue checks below ran against local JSON. The tables, tools and checkout flow in this document are proposed. No migration or catalogue load has run.
+The FastAPI commerce API, PostgreSQL schema, seed importer, simulator and MCP transport are implemented. The diagram also shows the planned web chat and agent. Public deployment and intent evaluations are pending.
 
 ## One place to enforce ordering rules
 
@@ -19,7 +19,16 @@ flowchart TD
     Sim["Order simulator"] --> Core
 ```
 
-The authenticated endpoint at `/mcp` uses Streamable HTTP. The tools are `search_restaurants`, `get_menu`, `add_to_cart`, `view_cart`, `preview_order`, `place_order`, `track_order` and `cancel_order`. Each tool needs typed input and output. The chat service streams replies, tool activity and cart updates. The model never receives the bearer token.
+## MCP request lifecycle
+
+The official Python SDK handles JSON-RPC and protocol negotiation. A Starlette ASGI route serves Streamable HTTP directly at `/mcp` without a trailing-slash redirect. Each FastAPI lifespan owns one stateless transport manager and the existing order simulator. JSON replies are sufficient here because the tools return bounded results. The future Genie chat stream is separate.
+
+1. Reject unexpected browser origins and ambiguous headers. Resolve the bearer against the same hashed session records as the API for every HTTP request, including initialization and tool discovery. Release the connection before reading the RPC body. The SDK enforces the host allowlist and a 64 KiB request limit.
+2. `mcp_tools.py` publishes schemas generated from the Pydantic models. A tool call validates strict JSON against its model, which rejects unknown arguments. A model cannot specify a different account or a price. Unknown and private values are omitted from validation errors.
+3. The SDK supplies the HTTP request for the individual call. In a worker thread, recheck the session inside a new transaction before running the same commerce function as REST. This extra database lookup prevents a previously authenticated transport request from bypassing logout while its body arrives. No user or connection is cached on the server object.
+4. Validate and serialize the result before committing. On failure roll back and return a tool error with a safe code and message. After successful placement wake the simulator. The caller receives both a structured result and equivalent JSON text for compatibility.
+
+The eight names are `search_restaurants`, `get_menu`, `add_to_cart`, `view_cart`, `preview_order`, `place_order`, `track_order` and `cancel_order`. Cart edits share a single tool. Checkout returns either an order receipt or an `AWAITING_SECOND` challenge. Authentication uses pre-issued Twiggy bearer tokens. Clients must support a custom Authorization header. There is no OAuth discovery or standalone server-push channel in this phase.
 
 ## What the v1 data changes
 
@@ -108,7 +117,7 @@ Keep `peanut` and `tree_nut` distinct. The other observed labels are `dairy`, `g
 
 A preview identifies one proposed purchase. It does not prove that a human approved it. Use the states PENDING, AWAITING_SECOND, CONSUMED and INVALIDATED. Enforce expiry from the timestamp even if no background job has run.
 
-1. `preview_order` validates a nonempty cart, returns the itemized quote and a new random `confirmation_id`, and stores the quote with a proposed five-minute expiry. Genie displays it and stops for a new user reply.
+1. `preview_order` validates a nonempty cart, returns the itemized quote and a new random `confirmation_id`, and stores the quote with a five-minute expiry. Genie must display it and stop for a new user reply.
 2. Only an explicit affirmative turn can trigger placement in Genie. A refusal, edit or ambiguous reply cannot place the order. A changed cart increments its version. A changed profile increments its version. Either change requires a new preview.
 3. On each placement attempt, validate the session and quote before advancing the approval state. At or below ₹2,000, one explicit approval is enough. Above ₹2,000, the first `place_order` call records the first approval and returns a fresh second challenge with no order. Genie shows the total again. A separate affirmative turn must supply the original confirmation and that challenge. A repeated first call cannot stand in for the second approval. The expiry does not reset.
 4. For each attempt, use one short database transaction. Lock the owning profile, cart and confirmation in a consistent order. Check owner, session, state, expiry, versions, live availability and the current quote. Protect the catalogue rows used for final pricing against concurrent updates. Reject stale or changed quotes. The first high-value approval commits only the pending challenge. On final approval write one order, its item snapshots and initial event, consume the confirmation, clear the cart and increase its version. Commit together. Release all locks before waiting for input.
@@ -124,7 +133,7 @@ The demo schedule uses offsets of 15, 45, 75 and 105 seconds from placement. The
 
 The order API returns the delivery city at preview and keeps the street address and coordinates inside the server-side snapshot. It uses the v1 whole-rupee catalogue contract. The service rejects prices with a nonzero paise remainder to prevent rounding during checkout. The live cart and receipt must agree exactly.
 
-| Test case to implement | Expected outcome |
+| Acceptance case | Expected outcome |
 |---|---|
 | Jain profile requests D0001, a vegetarian dish with a false Jain flag | Eligibility follows structured tags. A Jain profile cannot add D0001. |
 | Egg allergy and D0114, or a dish from closed R013 | Reject before changing the cart. |
@@ -137,6 +146,8 @@ The order API returns the delivery city at preview and keeps the street address 
 
 ### Design references
 
+- [MCP Streamable HTTP transport](https://modelcontextprotocol.io/specification/2025-11-25/basic/transports)
+- [MCP Python SDK](https://github.com/modelcontextprotocol/python-sdk)
 - [Twiggy Genie dataset v1](https://d2ufls9ug2ki79.cloudfront.net/uploaded/1797832421911-twiggy_genie_v1.zip)
 - [OWASP guidance on transaction authorization](https://cheatsheetseries.owasp.org/cheatsheets/Transaction_Authorization_Cheat_Sheet.html)
 - [OWASP guidance on prompt injection prevention](https://cheatsheetseries.owasp.org/cheatsheets/LLM_Prompt_Injection_Prevention_Cheat_Sheet.html)
