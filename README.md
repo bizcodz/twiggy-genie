@@ -2,9 +2,9 @@
 
 A food ordering project for the Twiggy Genie challenge. The goal is to let a web assistant and external MCP clients use the same commerce tools.
 
-## Phase 3 · Authentication and catalogue
+## Phase 4 · Cart API
 
-FastAPI serves health checks, signup, login, logout, profiles, evaluation tokens, restaurant search and menus. The database schema includes carts and orders. Their APIs, the MCP server and the web agent are still in development.
+FastAPI serves health checks, signup, login, logout, profiles, evaluation tokens, restaurant search, menus and authenticated carts. Checkout, the order simulator, the MCP server, Genie and the intent evaluation suite are pending.
 
 ## Start on Windows
 
@@ -46,9 +46,37 @@ Prices in requests and responses use whole rupees. The service compares integer 
 
 ETA combines preparation time and travel at a simulated 20 km/h. Evaluation users get an estimate based on the mean restaurant coordinates in their city. Registered users without coordinates can browse with a null ETA, but filtering by time requires coordinates.
 
+## Try a cart edit
+
+With the same bearer token, call `GET /api/cart`. A new account starts with an empty view at version 0. Send the following body to `POST /api/cart/items` to add the dosa from the search example.
+
+```json
+{
+  "dish_id": "D2114",
+  "expected_version": 0,
+  "limits": {"diet": "veg", "exclude": ["peanut"], "under": 300, "max_eta": 30}
+}
+```
+
+The response shows ₹272, a 19-minute ETA and version 1. Search filters apply to one query. Pass the customer's restrictions as `limits` on the edit to retain them for the cart. The service reloads the profile and menu prices and checks the entire proposed cart before saving.
+
+Try `{"action":"set","dish_id":"D2114","quantity":2,"expected_version":1}`. The server returns HTTP 409 with `OVER_BUDGET` because ₹544 exceeds the saved ₹500 budget. The cart stays at version 1 with one portion.
+
+| Action | Meaning |
+| --- | --- |
+| `add` (default) | Increase a dish's quantity by the supplied amount, defaulting to one. |
+| `set` | Set an existing dish to a positive quantity. |
+| `replace` | Swap `dish_id` for `replacement_id` at the same restaurant. Keep the previous quantity unless one is supplied. |
+| `remove` | Delete the selected line. |
+| `clear` | Empty the cart and reset temporary limits. Saved dietary restrictions remain in force. |
+
+Send the displayed `expected_version` with every edit. On `STALE_CART`, reload the cart before deciding what to change. Omitting the version allows cumulative additions, including repeated requests. Never retry an unversioned add blindly. Ask before clearing the cart to switch restaurants.
+
+An edit that changes items or limits invalidates pending previews. A rejected edit or an unchanged request preserves them. The flag `requires_second_approval` is true above ₹2,000. This phase does not place orders or collect approvals.
+
 ## Run backend tests
 
-From `backend`, use a test database migrated and seeded with the v1 dataset. The integration suite uses FastAPI's test client and needs no running server. Authentication tests roll back their writes. Catalogue tests use read-only transactions.
+From `backend`, use a test database migrated and seeded with the v1 dataset. The integration suite uses FastAPI's test client and needs no running server. Authentication and cart tests roll back their writes. Catalogue tests use read-only transactions.
 
 ```powershell
 .\.venv\Scripts\python.exe -m unittest discover -s tests -p "test_*.py" -v
@@ -60,3 +88,5 @@ From `backend`, use a test database migrated and seeded with the v1 dataset. The
 23 December 2026 · OpenAI Codex helped select the stack, wrote this starter and checked the HTTP routes with a temporary PostgreSQL 16 instance. The checks included missing and unreachable database configurations.
 
 24–25 December 2026 · ChatGPT helped design and debug the SQLAlchemy models, migration, importer and authentication flow. Codex integrated the AI-assisted catalogue service, routes and tests, ran the backend suites on temporary PostgreSQL 16 and checked authenticated results against the v1 dataset across all six cities and four diets.
+
+26 December 2026 · Codex implemented and tested cart validation, persistence, transaction handling and preview invalidation. The review included concurrent HTTP requests against disposable PostgreSQL 16 and a read-only check of the Neon schema and catalogue counts.
