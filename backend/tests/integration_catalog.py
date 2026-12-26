@@ -1,3 +1,4 @@
+from decimal import Decimal
 from unittest import TestCase
 from unittest.mock import patch
 
@@ -23,8 +24,8 @@ class CatalogueIntegration(TestCase):
             kind="eval", diet="veg", allergens=["peanut"],
             city="Bengaluru", budget_paise=50_000,
         )
-        self.client = self.enterContext(TestClient(app))
         self.enterContext(patch.dict(app.dependency_overrides, {get_db: read_only_db}))
+        self.client = self.enterContext(TestClient(app))
 
     def get(self, path="", status=200, **params):
         def identity():
@@ -82,7 +83,7 @@ class CatalogueIntegration(TestCase):
     def test_coordinates_and_missing_location(self):
         self.user.kind = "registered"
         self.get(status=422, max_eta=30)
-        self.user.lat, self.user.lng = 12.94113, 77.65974
+        self.user.lat, self.user.lng = Decimal("12.94113"), Decimal("77.65974")
         menu = self.get("/R019/menu", q="D0452", max_eta=15)
         self.assertEqual(menu["eta_basis"], "profile_coordinates")
         self.assertEqual(menu["items"][0]["eta_minutes"], 15)

@@ -70,6 +70,8 @@ def price_cart(
     dishes = {dish.id: dish for dish in rows}
     if dishes.keys() != ids:
         raise CartError("UNKNOWN_DISH", "Unknown dish ID", 404)
+    if any(dishes[key].price_paise % 100 for key in quantities):
+        raise CartError("PRICE_UNAVAILABLE", "This price cannot be quoted in whole rupees")
 
     restaurants = {dish.restaurant_id for dish in dishes.values()}
     if len(restaurants) != 1:
@@ -110,7 +112,9 @@ def view_cart(db: Session, user: User) -> CartView:
     return price_cart(db, owner, _quantities(cart), Limits.model_validate(cart.constraints), cart.version)
 
 
-def invalidate_previews(db: Session, cart_id: UUID, now: datetime) -> None:
+def invalidate_previews(
+    db: Session, cart_id: UUID, now: datetime, *, consumed_id: UUID | None = None,
+) -> None:
     ids = db.scalars(
         update(OrderConfirmation)
         .where(OrderConfirmation.cart_id == cart_id,
@@ -118,11 +122,14 @@ def invalidate_previews(db: Session, cart_id: UUID, now: datetime) -> None:
         .values(state="INVALIDATED", second_challenge_id=None)
         .returning(OrderConfirmation.id)
     ).all()
-    if not ids:
+    cleared = set(ids)
+    if consumed_id is not None:
+        cleared.add(consumed_id)
+    if not cleared:
         return
 
     chats = db.scalars(
-        select(Conversation).where(Conversation.pending_confirmation_id.in_(ids))
+        select(Conversation).where(Conversation.pending_confirmation_id.in_(cleared))
         .with_for_update().execution_options(populate_existing=True)
     )
     for chat in chats:

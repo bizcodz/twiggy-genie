@@ -118,7 +118,11 @@ A preview identifies one proposed purchase. It does not prove that a human appro
 
 ## Order lifecycle and checks
 
-The simulator advances persisted orders through `PLACED → ACCEPTED → PREPARING → OUT_FOR_DELIVERY → DELIVERED`. Proposed cancellation is allowed from PLACED or ACCEPTED only. CANCELLED and DELIVERED are terminal. Use a conditional state update so a simulator tick and a cancellation cannot both win. On restart, resume from persisted status and timestamps.
+The simulator advances persisted orders through `PLACED → ACCEPTED → PREPARING → OUT_FOR_DELIVERY → DELIVERED`. The API starts a worker on startup and wakes it after placement. While orders are active it checks every two seconds. It sleeps when idle. The worker locks batches of up to 100 orders due for a transition with `FOR UPDATE SKIP LOCKED`. A separate existence check distinguishes an empty queue from one that is waiting on locks or future transitions.
+
+The demo schedule uses offsets of 15, 45, 75 and 105 seconds from placement. The displayed ETA still uses preparation time and distance in minutes. After a restart, the simulator reconstructs overdue events at their scheduled times. Tracking and cancellation lock the owned order and catch up before returning a receipt or checking the cancellation window. PLACED and ACCEPTED can be cancelled. CANCELLED and DELIVERED are terminal. SQLAlchemy checks the previous status on update and the event sequence key prevents duplicate history.
+
+The order API returns the delivery city at preview and keeps the street address and coordinates inside the server-side snapshot. It uses the v1 whole-rupee catalogue contract. The service rejects prices with a nonzero paise remainder to prevent rounding during checkout. The live cart and receipt must agree exactly.
 
 | Test case to implement | Expected outcome |
 |---|---|

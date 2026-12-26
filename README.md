@@ -2,9 +2,9 @@
 
 A food ordering project for the Twiggy Genie challenge. The goal is to let a web assistant and external MCP clients use the same commerce tools.
 
-## Phase 4 · Cart API
+## Phase 5 · Checkout and orders
 
-FastAPI serves health checks, signup, login, logout, profiles, evaluation tokens, restaurant search, menus and authenticated carts. Checkout, the order simulator, the MCP server, Genie and the intent evaluation suite are pending.
+FastAPI serves health checks, authentication, evaluation tokens, restaurant search, menus, carts and simulated orders. Checkout, tracking and cancellation use the same bearer token as the catalogue. MCP, Genie and the intent evaluation suite are next.
 
 ## Start on Windows
 
@@ -72,11 +72,26 @@ Try `{"action":"set","dish_id":"D2114","quantity":2,"expected_version":1}`. The 
 
 Send the displayed `expected_version` with every edit. On `STALE_CART`, reload the cart before deciding what to change. Omitting the version allows cumulative additions, including repeated requests. Never retry an unversioned add blindly. Ask before clearing the cart to switch restaurants.
 
-An edit that changes items or limits invalidates pending previews. A rejected edit or an unchanged request preserves them. The flag `requires_second_approval` is true above ₹2,000. This phase does not place orders or collect approvals.
+An edit that changes items or limits invalidates pending previews. A rejected edit or an unchanged request preserves them.
+
+## Preview and place a simulated order
+
+The four routes below use the existing schema. They simulate a delivery without charging money or contacting a restaurant.
+
+1. Call `POST /api/orders/preview` with the same bearer token. The response includes the itemized cart, city, total, ETA, `confirmation_id`, `expires_at` and `requires_second_approval`. Registered users need an address and coordinates. Evaluation users use the city estimate.
+2. Display the quote and wait for an explicit approval. Only then call `POST /api/orders/place` with `{"confirmation_id":"<id from preview>"}`. Use the original session. A preview lasts five minutes.
+3. For a total strictly above ₹2,000 the response is `AWAITING_SECOND` with no order. Show the total again. After a separate approval call the same route with `{"confirmation_id":"<original id>","second_challenge_id":"<challenge from first approval>"}`. The original expiry still applies.
+4. A successful placement returns `PLACED`, an `order_id`, receipt lines and the first event. Track it with `GET /api/orders/{order_id}`. Cancel with `POST /api/orders/{order_id}/cancel` while the order is PLACED or ACCEPTED.
+
+Use a fresh Bengaluru evaluation profile with a ₹3,000 budget and no soy allergy to test seven D0452 portions at ₹2,002. With a Pune profile and the same budget, twenty D0559 portions cost exactly ₹2,000 and require one approval. Never log tokens, confirmation IDs or second challenges in screenshots or chat traces.
+
+If a cart, profile, price or destination changes, review the current cart and request a fresh preview. A consumed confirmation cannot place a second order. Only the client can establish that the user actually said yes.
+
+The simulator starts with the API and wakes up after placement. Demo transitions occur 15, 45, 75 and 105 seconds after placement. The ETA in minutes still describes the food and travel estimate. Tracking and cancellation also check elapsed time, so a delayed worker cannot extend the cancellation window.
 
 ## Run backend tests
 
-From `backend`, use a test database migrated and seeded with the v1 dataset. The integration suite uses FastAPI's test client and needs no running server. Authentication and cart tests roll back their writes. Catalogue tests use read-only transactions.
+From `backend`, use a dedicated test database migrated and seeded with the v1 dataset. The integration suite uses FastAPI's test client and needs no running server. Authentication, cart and order tests roll back their writes. Catalogue tests use read-only transactions.
 
 ```powershell
 .\.venv\Scripts\python.exe -m unittest discover -s tests -p "test_*.py" -v
@@ -90,3 +105,5 @@ From `backend`, use a test database migrated and seeded with the v1 dataset. The
 24–25 December 2026 · ChatGPT helped design and debug the SQLAlchemy models, migration, importer and authentication flow. Codex integrated the AI-assisted catalogue service, routes and tests, ran the backend suites on temporary PostgreSQL 16 and checked authenticated results against the v1 dataset across all six cities and four diets.
 
 26 December 2026 · Codex implemented and tested cart validation, persistence, transaction handling and preview invalidation. The review included concurrent HTTP requests against disposable PostgreSQL 16 and a read-only check of the Neon schema and catalogue counts.
+
+26 December 2026 · Codex implemented checkout, order tracking, cancellation and the status simulator. Tests covered expired approvals, cross-user and cross-session attempts, competing requests, receipt snapshots, rollback and the ₹2,000 boundary.
