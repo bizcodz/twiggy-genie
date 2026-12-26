@@ -2,9 +2,9 @@
 
 A food ordering project for the Twiggy Genie challenge. The goal is to let a web assistant and external MCP clients use the same commerce tools.
 
-## Phase 6 · Streamable HTTP MCP server
+## Phase 7 · Genie conversation API
 
-FastAPI serves health checks, authentication, evaluation tokens, restaurant search, menus, carts and simulated orders. Checkout, tracking and cancellation use the same bearer token as the catalogue. The authenticated MCP endpoint exposes the same services at `/mcp`. Genie, the web interface, deployment and intent evaluations are pending.
+FastAPI serves health checks, authentication, evaluation tokens, restaurant search, menus, carts and simulated orders. Checkout, tracking and cancellation use the same bearer token as the catalogue. The authenticated MCP endpoint exposes the same services at `/mcp`. Genie uses those tools through the official MCP client. The web interface, public deployment and end-to-end intent evaluation suite are pending.
 
 ## Start on Windows
 
@@ -45,6 +45,33 @@ In Swagger, run `POST /api/eval/token` with the following body. Each request cre
 Prices in requests and responses use whole rupees. The service compares integer paise internally. `under` excludes the limit and `max_price` includes it. Both respect the saved budget. Repeat `exclude` to add allergens to the profile restrictions for this request.
 
 ETA combines preparation time and travel at a simulated 20 km/h. Evaluation users get an estimate based on the mean restaurant coordinates in their city. Registered users without coordinates can browse with a null ETA, but filtering by time requires coordinates.
+
+## Chat with Genie
+
+Use the same bearer token with `POST /api/genie/chat`. Start in Swagger with the Bengaluru profile above and this JSON body.
+
+```json
+{"message":"Order something spicy under ₹300 in 30 minutes, no peanuts"}
+```
+
+Genie should preview one Mysore Masala Dosa for ₹272 and wait. Keep the returned `conversation_id` and increment `turn_id` by one on each follow-up. A first turn starts at 1. Return the server's actual ID in place of the placeholder below.
+
+```json
+{"conversation_id":"<from first reply>","turn_id":2,"message":"yes"}
+```
+
+A standalone yes in response to a current preview can place a simulated order. A refusal stops checkout and leaves the cart intact. A fresh conversation cannot approve another conversation's preview. A stale or concurrent turn gets HTTP 409. Reuse the same turn number for a retry of the same message. Never generate another yes automatically. A failed network request can still have committed a cart edit or an order.
+
+| New conversation | Follow-up turns | Expected behaviour |
+| --- | --- | --- |
+| “Something nice under ₹350” | “Show me spicy options” then “the second one” | One question, filtered choices and a fresh preview. |
+| “Order Kadai Paneer from R025” | “Make it two” then “Swap the paneer for something less spicy” | Use a ₹1,200 Bengaluru profile. Quantity stays at two and the new dish has a lower spice level. |
+| “Order seven D0452” | “Yes” then a separate “yes” | Use a ₹3,000 Bengaluru profile without a soy allergy. ₹2,002 requires two separate approvals. |
+| “Order a dosa” | “Yes”, “Track my order”, “Cancel my order” | Show events and cancel before preparation starts. |
+
+The default response is JSON. For streaming, send `Accept: text/event-stream` with the same POST body and bearer. The stream sends `start`, `tool_start`, `tool_end`, `delta` and `done` events. Each delta contains a text fragment. The final event carries the full reply, trace and any cart, options, preview or order for this turn. An interrupted stream can end with `error`. An absent cart snapshot means refresh via `GET /api/cart` when needed, including after placement. Quote and challenge IDs stay server-side.
+
+Genie runs locally without a model key. It uses a small TF-IDF classifier for food preferences, catalogue vocabulary and rule-based extraction for constraints and actions. It handles English ordering phrases and a few Hindi words. It has no general-purpose generative model. Ask for one dish at a time. Ambiguous or unfamiliar phrasing can require clarification. The tool trace and data come from live calls. The response text uses templates.
 
 ## Connect an MCP client
 
@@ -116,7 +143,7 @@ The simulator starts with the API and wakes up after placement. Demo transitions
 
 ## Run backend tests
 
-From `backend`, use a dedicated test database migrated and seeded with the v1 dataset. The integration suite uses FastAPI's test client and needs no running server. Authentication, cart, order and MCP integration tests roll back their writes. The MCP suite uses the official Python client against the ASGI app. Catalogue tests use read-only transactions.
+From `backend`, use a dedicated test database migrated and seeded with the v1 dataset. The integration suite uses FastAPI's test client and needs no running server. Authentication, cart, order, MCP and Genie integration tests roll back their writes. The MCP suite uses the official Python client against the ASGI app. Catalogue tests use read-only transactions.
 
 ```powershell
 .\.venv\Scripts\python.exe -m unittest discover -s tests -p "test_*.py" -v
@@ -138,3 +165,5 @@ The Phase 6 review used MCP Inspector CLI 2.21.0 against Uvicorn over HTTP with 
 26 December 2026 · Codex implemented checkout, order tracking, cancellation and the status simulator. Tests covered expired approvals, cross-user and cross-session attempts, competing requests, receipt snapshots, rollback and the ₹2,000 boundary.
 
 26 December 2026 · Codex implemented the eight MCP tools with the official Python SDK, added transport and database tests and checked both MCP Inspector and the Python client. The review included cross-account isolation, catalogue injection fixtures and simultaneous checkout requests.
+
+26 December 2026 · Codex built the local Genie agent, MCP client, conversation reservations and streaming chat API. Testing caught “something nice” incorrectly matching a dessert phrase. Matching phrases of the same length and adding a regression test restored the clarification. The official scored intent evaluation remains a separate deliverable.

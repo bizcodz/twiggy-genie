@@ -8,6 +8,7 @@ from .auth import router as auth_router
 from .cart_routes import router as cart_router
 from .catalog_routes import router as catalog_router
 from .database import check_database
+from .genie.routes import router as genie_router
 from .order_routes import router as order_router
 from .mcp_server import MCPEndpoint, lifespan
 
@@ -19,6 +20,7 @@ app.include_router(auth_router)
 app.include_router(catalog_router)
 app.include_router(order_router)
 app.include_router(cart_router)
+app.include_router(genie_router)
 
 
 @app.exception_handler(RequestValidationError)

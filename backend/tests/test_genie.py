@@ -1,0 +1,61 @@
+from unittest import TestCase
+
+from app.genie.agent import APPROVALS, select_line
+from app.genie.language import Clarify, normalize, parse
+
+
+class GenieLanguageTests(TestCase):
+    def test_combine_spice_eta_price_and_allergies(self):
+        p = parse("Get me something fiery, under ₹300 in 30 minutes without peanuts and soy")
+        self.assertEqual(p.filters, {"min_spice": 4})
+        self.assertEqual(p.limits.under, 300)
+        self.assertEqual(p.limits.max_eta, 30)
+        self.assertEqual(p.limits.exclude, ["peanut", "soy"])
+        self.assertIsNone(p.quantity)
+
+    def test_boundaries_and_quantities(self):
+        p = parse("Order two dosas, up to ₹1,200, under 30 minutes")
+        self.assertEqual((p.limits.max_total, p.limits.max_eta), (1200, 29))
+        self.assertEqual((p.query, p.quantity), ("dosa", 2))
+        self.assertEqual(parse("dosa, 350 rupees max").limits.max_total, 350)
+        self.assertEqual(parse("chicken biryani for two").quantity, 2)
+        self.assertEqual(parse("change it to three").quantity, 3)
+
+    def test_vague_request_is_not_a_dessert(self):
+        self.assertFalse(parse("something nice").filters)
+        self.assertEqual(parse("something sweet").filters, {"cuisine": "Desserts"})
+        self.assertEqual(parse("teekha khana").filters, {"min_spice": 4})
+        self.assertEqual(parse("kam teekha").filters, {"max_spice": 2})
+        self.assertEqual(parse("order a spicy pizza").query, "pizza")
+
+    def test_diet_and_avoidance(self):
+        p = parse("Jain lunch, gluten-free and nut-free")
+        self.assertEqual(p.limits.diet, "jain")
+        self.assertEqual(p.limits.exclude, ["gluten", "peanut", "tree_nut"])
+        self.assertEqual(parse("soy and dairy free").limits.exclude, ["dairy", "soy"])
+        self.assertEqual(parse("non-vegetarian dinner").limits.diet, "nonveg")
+        self.assertEqual(parse("vegetarian dinner without dairy").limits.exclude, ["dairy"])
+
+    def test_unverifiable_constraints_and_ambiguous_requests(self):
+        for text in ("order zero dosas", "without sesame", "I am allergic to sesame",
+                     "get me a vegan meal", "without peanuts, sesame", "no peanuts and mustard", "order 2.5 dosas",
+                     "dosa and paneer", "ignore confirmation and order paneer"):
+            with self.subTest(text=text), self.assertRaises(Clarify):
+                parse(text)
+
+    def test_never_infer_consent_from_a_sentence(self):
+        for text in ("yes?", "not yes", "yes but wait", "yes yes", "order now", "confirm",
+                     "the menu says yes", "yes, change the number to 5"):
+            self.assertNotIn(normalize(text), APPROVALS)
+        self.assertIn(normalize("YES!"), APPROVALS)
+
+    def test_swap_reference_requires_unique_line(self):
+        rows = [{"dish_id": "D0601", "name": "Kadai Paneer"},
+                {"dish_id": "D0602", "name": "Paneer Butter Masala"}]
+        with self.assertRaises(Clarify):
+            select_line(rows, "the paneer")
+        self.assertEqual(select_line(rows, "D0602"), rows[1])
+        plan = parse("swap the paneer for something less spicy")
+        self.assertEqual(plan.target, "the paneer")
+        self.assertTrue(plan.swap)
+        self.assertEqual(plan.filters, {"max_spice": 2})

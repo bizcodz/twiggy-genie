@@ -1,8 +1,8 @@
 # Twiggy Genie architecture
 
-**Phase 6 · 26 December 2026**
+**Phase 7 · 26 December 2026**
 
-The FastAPI commerce API, PostgreSQL schema, seed importer, simulator and MCP transport are implemented. The diagram also shows the planned web chat and agent. Public deployment and intent evaluations are pending.
+The FastAPI commerce API, PostgreSQL schema, seed importer, simulator, MCP transport and Genie API are implemented. The diagram also shows the planned web client. Public deployment and intent evaluations are pending.
 
 ## One place to enforce ordering rules
 
@@ -19,9 +19,34 @@ flowchart TD
     Sim["Order simulator"] --> Core
 ```
 
+## Genie and conversation state
+
+The chat endpoint authenticates each message and accepts only a message, optional conversation ID and sequential turn number. The user session comes from the bearer. An in-process HTTP transport connects the official MCP client to the exact same `/mcp` route as external clients. It uses a fixed local origin, never a host provided by the user. Genie reads the authenticated budget and maintains conversation state in PostgreSQL. It uses tools for every catalogue lookup, cart operation and checkout action.
+
+The preference model builds word and character-trigram TF-IDF vectors from labelled examples at startup. Cosine similarity on one- to three-word spans identifies a cuisine or spice preference. A deterministic parser handles dish names, rupee amounts, ETA, exclusions and quantities. An open-ended request without enough information gets a single question. A request to browse returns numbered choices tied to the cart version. A specific request can edit the cart and produce a preview. The model has no authorization role. Language coverage is deliberately limited and the dish vocabulary needs updating when the catalogue expands.
+
+```mermaid
+stateDiagram-v2
+    [*] --> Listen
+    Listen --> Clarify: Missing detail
+    Clarify --> Listen: New detail
+    Listen --> Preview: Valid cart
+    Preview --> Listen: Refusal or interrupted intent
+    Preview --> Preview: Edit and reprice
+    Preview --> Placed: Yes up to ₹2000
+    Preview --> Second: Yes above ₹2000
+    Second --> Placed: Separate yes
+    Second --> Listen: Expired or withdrawn
+    Placed --> [*]
+```
+
+A short transaction locks the session-owned conversation and reserves the next turn with a random marker. It detaches the previous approval so only the reserved request can use it. No database lock remains open while the MCP client works. Concurrent requests receive 409. After a crash, a reservation can be replaced after 90 seconds with the same turn number and no pending approval. The worker has a 45-second timeout. A superseded worker cannot overwrite the newer reply.
+
+The final transaction locks the preview before the conversation, checks state and expiry and calls `Conversation.remember`. Only the exact next affirmative message can authorize the currently displayed quote or its second challenge. Tool calls have independent transactions, so the client must refresh after interrupted writes. Streaming exposes tool names, summaries and timings without internal approval identifiers. Reply fragments follow tool completion. A conversation retains bounded state for follow-ups and its latest order ID, without a raw transcript.
+
 ## MCP request lifecycle
 
-The official Python SDK handles JSON-RPC and protocol negotiation. A Starlette ASGI route serves Streamable HTTP directly at `/mcp` without a trailing-slash redirect. Each FastAPI lifespan owns one stateless transport manager and the existing order simulator. JSON replies are sufficient here because the tools return bounded results. The future Genie chat stream is separate.
+The official Python SDK handles JSON-RPC and protocol negotiation. A Starlette ASGI route serves Streamable HTTP directly at `/mcp` without a trailing-slash redirect. Each FastAPI lifespan owns one stateless transport manager and the existing order simulator. JSON replies are sufficient here because the tools return bounded results. The Genie chat stream is separate.
 
 1. Reject unexpected browser origins and ambiguous headers. Resolve the bearer against the same hashed session records as the API for every HTTP request, including initialization and tool discovery. Release the connection before reading the RPC body. The SDK enforces the host allowlist and a 64 KiB request limit.
 2. `mcp_tools.py` publishes schemas generated from the Pydantic models. A tool call validates strict JSON against its model, which rejects unknown arguments. A model cannot specify a different account or a price. Unknown and private values are omitted from validation errors.
