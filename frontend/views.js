@@ -323,10 +323,8 @@ export function turnView(turn, latest, orders) {
   const { question, reply: r } = turn
   const current = latest && !turn.invalid
   const o = r.order
-  const prompt =
-    r.options?.length === 1
-      ? 'I found one match. Would you like to try it?'
-      : 'Which of these would you like?'
+  const prompt = esc(r.option_prompt || 'Which of these would you like?')
+  const browse = current && (r.can_swap || r.separate_cart || r.has_more)
   return `<div class="question">${esc(question)}</div><article class="answer">
     <div class="by"><img src="${assets}mark.svg" alt=""> Genie
       ${r.planner === 'groq' ? '<small class="aiStatus">AI suggestions · Groq</small>' : r.planner === 'fallback' ? '<small class="aiStatus">Using local search</small>' : ''}
@@ -337,14 +335,23 @@ export function turnView(turn, latest, orders) {
     ${
       current && r.options?.length
         ? `<div class="options">${r.options
-            .map(
-              (d, i) =>
-                `<button data-act="ask" data-msg="The ${['first', 'second', 'third'][i]} one">
-      <span class="thumb">${photo(d.name)}</span><span>${esc(d.name)}</span><b>${money(d.price)}</b>${icon('ChevronRight', 17)}</button>`,
-            )
+            .map((d, i) => {
+              const info = [d.restaurant_name, d.eta_minutes && d.eta_minutes + ' min'].filter(Boolean)
+              const row = `<span class="thumb">${photo(d.name)}</span><span>${esc(d.name)}
+                <small>${esc(info.join(' · '))}</small></span><b>${money(d.price)}</b>`
+              if (r.separate_cart) return `<div class="comparison">${row}</div>`
+              return `<button data-act="ask" data-msg="The ${['first', 'second', 'third'][i]} one">
+                ${row}${icon('ChevronRight', 17)}</button>`
+            })
             .join('')}</div>`
         : ''
     }
+    ${browse ? `<div class="actions">
+      ${r.separate_cart ? '<button class="secondary" data-act="ask" data-msg="Clear cart">Clear cart &amp; show options</button>' : ''}
+      ${r.can_swap ? '<button class="secondary" data-act="ask" data-msg="Show swaps">Show replacements</button>' : ''}
+      ${r.has_more ? '<button class="secondary" data-act="ask" data-msg="Show more">Show more</button>' : ''}
+      ${r.can_swap || r.separate_cart ? '<button class="link" data-act="ask" data-msg="Keep my cart">Keep my cart</button>' : ''}
+    </div>` : ''}
     ${
       current && r.preview
         ? `<div class="actions">

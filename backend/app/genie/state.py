@@ -35,6 +35,10 @@ class Reply(BaseModel):
     preview: dict | None = None
     order: dict | None = None
     options: list[dict] = Field(default_factory=list)
+    option_prompt: str = ""
+    separate_cart: bool = False
+    can_swap: bool = False
+    has_more: bool = False
     trace: list[dict] = Field(default_factory=list)
 
 

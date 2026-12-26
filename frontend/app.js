@@ -169,6 +169,10 @@ function resetChat() {
   save()
 }
 
+window.matchMedia('(max-width: 960px)').addEventListener('change', () => {
+  if (page === 'home' && thread.length) requestAnimationFrame(scrollChat)
+})
+
 function markChanged(updated) {
   if (latest() && latest().reply?.cart?.version !== updated.version) {
     latest().invalid = true

@@ -59,3 +59,14 @@ class GenieLanguageTests(TestCase):
         self.assertEqual(plan.target, "the paneer")
         self.assertTrue(plan.swap)
         self.assertEqual(plan.filters, {"max_spice": 2})
+
+    def test_cart_references_are_not_literal_restaurant_names(self):
+        for phrase in ("add any other item from the same restaurant", "the same restaurant from the cart",
+                       "another dish from there", "show the restaurant in my cart"):
+            with self.subTest(phrase=phrase):
+                plan = parse(phrase)
+                self.assertTrue(plan.same_place)
+                self.assertTrue(plan.browse)
+                self.assertFalse(plan.restaurant or plan.query)
+        self.assertEqual(parse("order from Spice House 7").restaurant, "spice house 7")
+        self.assertEqual(parse("order dosa from R085").restaurant, "R085")

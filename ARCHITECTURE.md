@@ -1,8 +1,8 @@
 # Twiggy Genie architecture
 
-**Phase 8 · 26 December 2026**
+**Phase 9 · 27 December 2026**
 
-The FastAPI commerce API, PostgreSQL schema, seed importer, simulator, MCP transport and Genie API are implemented. FastAPI serves the browser client and the same-origin APIs. Public deployment and intent evaluations are pending.
+The FastAPI commerce API, PostgreSQL schema, seed importer, simulator, MCP transport and Genie API are implemented. FastAPI serves the browser client and the same-origin APIs. The Singapore Render service uses Neon PostgreSQL. The [evaluation section](README.md#official-v1-intent-evaluations) records the application version, test modes, limits and results.
 
 ## One place to enforce ordering rules
 
@@ -39,6 +39,12 @@ The chat endpoint authenticates each message and accepts a message, optional con
 The optional Groq planner in `backend/app/genie/llm.py` accepts the current message after local command handling. The browser offers this option when a server key is configured. It defaults off and resets at account changes. Sensitive input heuristics are best effort. A seven-second deadline and a per-process request budget limit the cost of provider failures. Switching workers or restarting resets this budget.
 
 Groq returns a strict JSON search plan. Python validates fields, the catalogue vocabulary, positive limits and allowed allergens. Explicit local filters take precedence and extra limits can only tighten them. Model-assisted searches pause at a question or a versioned menu selection, including when local search takes over. A separately selected option still goes through cart validation, preview and explicit approval. Generated prose, prices, IDs and checkout commands have no role in this interface. Tool cards show only MCP operations. The planner label is separate.
+
+When a broad request has a recognized local preference and the model adds an unavailable dish or cuisine, Genie can retry an empty search once. Only the inferred search fields can be dropped. Explicit filters and all combined safety limits still apply. The response remains a list of choices. Exact restaurant requests and additions stay scoped to their restaurant. The client can compare other menus in read-only mode.
+
+Genie combines follow-ups on the server in `backend/app/genie/suggestions.py`. Conversation JSON holds structured search fields, a cart version, the displayed choices and recent dish identifiers and names. Neither cart data nor previous messages are sent to Groq. A recognized cuisine or taste is enough to browse even if the model asks another question. In a continuing search, a new taste replaces the old spice filter and preserves the cuisine. Price, diet, allergen and ETA limits tighten. Repeated searches skip previously shown dish names, grouping portion variants together.
+
+For a nonempty cart, Genie reads the actual restaurant menu before comparing its cuisine. This avoids treating a cuisine mismatch as an unknown restaurant. It distinguishes the per-order limit from the remaining allowance for additions. Other restaurants can appear in a comparison, but a numbered choice cannot replace the current cart. An explicit clear checks the version and clears through MCP. A second read refreshes choices before the user selects a dish. If the read fails, the authorized clear has already happened. A standalone yes to a replacement suggestion only opens the list and carries no checkout authority.
 
 The local preference model builds word and character-trigram TF-IDF vectors from labelled examples at startup. Cosine similarity on one- to three-word spans identifies a cuisine or spice preference. A deterministic parser handles dish names, rupee amounts, ETA, exclusions and quantities. An open-ended request without enough information gets a single question. A request to browse returns numbered choices tied to the cart version. A specific request can edit the cart and produce a preview. The model has no authorization role. Language coverage is deliberately limited and the dish vocabulary needs updating when the catalogue expands.
 

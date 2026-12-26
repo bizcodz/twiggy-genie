@@ -215,3 +215,187 @@ class GenieIntegration(TestCase):
             self.say("yes", "clarify", use_ai=True)
             planner.assert_awaited_once_with("order dosa")
             self.assertEqual(self.orders(), self.count)
+
+    def test_empty_ai_guess_can_retry_broad_request_without_weakening_limits(self):
+        from app.genie.llm import FoodPlan
+
+        plan = FoodPlan(intent="recommend", dish="chicken biryani", cuisine="North Indian",
+                        spice="hot", diet=None, exclude=["peanut"],
+                        under_rupees=300, max_rupees=0, minutes=30)
+        with patch("app.genie.agent.interpret", return_value=plan):
+            reply = self.say("Something spicy under 350 in 45 minutes, no peanuts", "options", use_ai=True)
+        self.assertEqual([x["tool"] for x in reply["trace"]],
+                         ["view_cart", "search_restaurants", "search_restaurants"])
+        self.assertFalse(reply["cart"]["items"])
+        for candidate in reply["options"]:
+            self.assertGreaterEqual(candidate["spice_level"], 4)
+            self.assertLess(candidate["price"], 300)
+            self.assertLessEqual(candidate["eta_minutes"], 30)
+            self.assertNotIn("peanut", candidate["allergens"])
+            self.assertEqual(candidate["veg_type"], "veg")
+        quote = self.say("first", "preview")["preview"]
+        self.assertEqual(quote["limits"]["under"], 300)
+        self.assertEqual(quote["limits"]["max_eta"], 30)
+        self.assertEqual(self.orders(), self.count)
+
+    def test_retry_does_not_drop_explicit_dish_or_cuisine(self):
+        from app.genie.llm import FoodPlan
+
+        plan = FoodPlan(intent="recommend", dish="biryani", cuisine="Chinese", spice="",
+                        diet=None, exclude=[], under_rupees=0, max_rupees=0, minutes=0)
+        with patch("app.genie.agent.interpret", return_value=plan):
+            self.say("Show me chicken biryani", "clarify", use_ai=True)
+            self.say("Show me Chinese food without soy", "clarify", use_ai=True)
+        self.assertEqual(self.say("cart", "cart")["cart"]["items"], [])
+        self.assertEqual(self.orders(), self.count)
+
+    def noodle_cart(self, budget=500):
+        self.headers = self.account(budget=budget)
+        self.cid, self.number = None, 1
+        response = self.http.post("/api/cart/items", headers=self.headers, json={"dish_id": "D1657"})
+        self.assertEqual(response.status_code, 200)
+        return response.json()
+
+    def test_cuisine_taste_and_repeat_with_another_restaurant_in_cart(self):
+        from app.genie.llm import FoodPlan
+
+        def guess(intent, **fields):
+            defaults = dict(dish="", cuisine="", spice="", diet=None, exclude=[],
+                            under_rupees=0, max_rupees=0, minutes=0)
+            return FoodPlan.model_validate(dict(defaults, intent=intent, **fields))
+
+        start = self.noodle_cart()
+        with patch("app.genie.agent.interpret", side_effect=[
+            guess("ask_taste", cuisine="South Indian"), guess("ask_cuisine", spice="mild"),
+            guess("recommend", cuisine="South Indian")
+        ]):
+            first = self.say("south indian", "options", use_ai=True)
+            mild = self.say("mild", "options", use_ai=True)
+            again = self.say("south indian", "options", use_ai=True)
+        for result in [first, mild, again]:
+            self.assertTrue(result["separate_cart"])
+            self.assertEqual(result["cart"], start)
+            self.assertIn("Dragon Hub 67", result["message"])
+            self.assertIn("South Indian", result["message"])
+            self.assertTrue(all(t["ok"] for t in result["trace"]))
+            self.assertTrue(result["options"])
+            for option in result["options"]:
+                self.assertIn(option["restaurant_id"], ("R085", "R001"))
+                self.assertNotIn("peanut", option["allergens"])
+                self.assertEqual(option["veg_type"], "veg")
+                if result != first:
+                    self.assertLessEqual(option["spice_level"], 2)
+        shown = [d["dish_id"] for step in [first, mild, again] for d in step["options"]]
+        self.assertEqual(len(shown), len(set(shown)))
+        self.assertEqual(len({s["option_prompt"] for s in (first, mild, again)}), 3)
+        self.assertEqual(self.say("keep my cart", "cart")["cart"], start)
+        self.assertEqual(self.orders(), self.count)
+
+    def test_same_place_budget_and_choose_swap(self):
+        start = self.noodle_cart()
+        with patch("app.genie.agent.interpret") as planner:
+            result = self.say("add any other item from the same restaurant", "clarify", use_ai=True)
+            self.assertEqual([t["tool"] for t in result["trace"]], ["view_cart", "get_menu"])
+            for value in ["Dragon Hub 67", "₹159", "₹272", "₹613"]:
+                self.assertIn(value, result["message"])
+            self.assertTrue(result["can_swap"])
+            self.assertEqual(result["cart"], start)
+            swaps = self.say("the same restaurant from the cart", "options", use_ai=True)
+            self.assertIn("replace", swaps["message"].lower())
+            self.assertTrue(all("noodles" not in i["name"].lower() for i in swaps["options"]))
+            self.assertEqual(swaps["cart"], start)
+            planner.assert_not_called()
+        chosen = self.say("first", "preview")
+        self.assertEqual(len(chosen["cart"]["items"]), 1)
+        self.assertEqual(chosen["cart"]["items"][0]["dish_id"], swaps["options"][0]["dish_id"])
+        self.assertEqual(self.orders(), self.count)
+
+    def test_switch_needs_explicit_clear_then_selection_and_new_preview(self):
+        cart = self.noodle_cart()
+        result = self.say("show me South Indian options under ₹300 without gluten", "options")
+        self.assertTrue(result["separate_cart"])
+        self.assertEqual(result["cart"], cart)
+        self.assertEqual(self.say("first", "clarify")["cart"], cart)
+        choices = self.say("clear cart", "options")
+        self.assertEqual(choices["cart"]["items"], [])
+        self.assertFalse(choices["separate_cart"])
+        for item in choices["options"]:
+            self.assertLess(item["price"], 300)
+            self.assertNotIn("gluten", item["allergens"])
+        preview = self.say("first", "preview")["preview"]
+        self.assertEqual(preview["limits"]["under"], 300)
+        self.assertEqual(preview["limits"]["exclude"], ["gluten"])
+        self.assertEqual(self.orders(), self.count)
+
+    def test_comparison_never_approves_checkout_or_clears_newer_cart(self):
+        cart = self.noodle_cart(900)
+        self.say("checkout", "preview")
+        self.say("south indian", "options")
+        self.say("yes", "clarify")
+        self.assertEqual(self.say("cart", "cart")["cart"], cart)
+        self.say("south indian", "options")
+        self.http.post("/api/cart/items", headers=self.headers, json={"dish_id": "D1651"})
+        self.say("clear cart", "clarify")
+        self.assertEqual(self.say("cart", "cart")["cart"]["total"], 613)
+        self.assertEqual(self.orders(), self.count)
+
+    def test_same_restaurant_with_room_in_budget_and_empty_cart(self):
+        self.say("something else from the same place", "clarify")
+        before = self.noodle_cart(900)
+        choices = self.say("add any other item from the same restaurant", "options", use_ai=True)
+        self.assertEqual(before, choices["cart"])
+        for item in choices["options"]:
+            self.assertEqual(item["restaurant_id"], "R067")
+            self.assertNotIn("noodles", item["name"].lower())
+            self.assertLessEqual(341 + item["price"], 900)
+        self.assertEqual(len(self.say("first", "preview")["cart"]["items"]), 2)
+        self.assertEqual(self.orders(), self.count)
+
+    def test_more_options_keep_limits_and_stop_at_exhaustion(self):
+        self.headers = self.account(budget=500)
+        self.say("something nice without peanuts under 350", "clarify")
+        first = self.say("mild south indian", "options")
+        second = self.say("something else", "options")
+        seen = set()
+        for case in [first, second]:
+            for d in case["options"]:
+                base = d["name"].split(" (")[0]
+                self.assertNotIn(base, seen)
+                seen.add(base)
+                self.assertLessEqual(d["spice_level"], 2)
+                self.assertLess(d["price"], 350)
+                self.assertNotIn("peanut", d["allergens"])
+        last = self.say("show more", "clarify")
+        self.assertIn("seen all", last["message"])
+        self.assertEqual(last["cart"]["items"], [])
+        self.assertEqual(self.orders(), self.count)
+
+    def test_one_question_even_when_planner_asks_again(self):
+        from app.genie.llm import FoodPlan
+
+        vague = FoodPlan(intent="ask_cuisine", dish="", cuisine="", spice="", diet=None,
+                         exclude=[], under_rupees=0, max_rupees=0, minutes=0)
+        with patch("app.genie.agent.interpret", return_value=vague):
+            self.say("something nice", "clarify", use_ai=True)
+            result = self.say("you decide", "options", use_ai=True)
+        self.assertEqual(result["cart"]["items"], [])
+        self.assertTrue(result["options"])
+
+    def test_new_cuisine_after_budget_issue_can_browse_without_losing_cart(self):
+        cart = self.noodle_cart()
+        self.say("add another dish from the same restaurant", "clarify")
+        self.say("yes", "options")
+        reply = self.say("south indian", "options")
+        self.assertTrue(reply["separate_cart"])
+        self.assertEqual(cart, reply["cart"])
+        self.assertEqual(self.orders(), self.count)
+
+    def test_safe_alternative_after_unavailable_item_keeps_exclusions(self):
+        self.say("show chicken biryani without soy under 350", "clarify")
+        other = self.say("something else", "options")
+        self.assertTrue(other["options"])
+        for dish in other["options"]:
+            self.assertEqual(dish["veg_type"], "veg")
+            self.assertNotIn("soy", dish["allergens"])
+            self.assertLess(dish["price"], 350)
+        self.assertEqual(other["cart"]["items"], [])

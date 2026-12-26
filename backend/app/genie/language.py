@@ -99,6 +99,9 @@ class Intent:
     browse: bool = False
     target: str = ""
     swap: bool = False
+    same_place: bool = False
+    other: bool = False
+    more: bool = False
 
 
 def normalize(message: str) -> str:
@@ -190,6 +193,22 @@ def parse(message: str) -> Intent:
         clean = clean.replace(money[0], " ")
     plan.limits = Limits.model_validate(dict(diet=diet, exclude=excluded, max_eta=eta, **caps))
     plan.browse = bool(re.search(r"\b(?:show|suggest|list|find|options?|recommend|browse|menu|what|which|can you suggest)\b", text))
+    plan.more = bool(re.fullmatch(
+        r"(?:please )?(?:(?:show|give)(?: me)? )?(?:more(?: options| choices| dishes| results)?|"
+        r"(?:any |some )?(?:different|other)(?: options| choices| dishes)|(?:something|anything) else|"
+        r"what else(?: do you have)?|next(?: options)?)(?: please)?\??", text
+    ))
+    plan.other = bool(re.search(r"\b(?:another|other|different|(?:something|anything|what) else)\b", text))
+    reference = re.compile(
+        r"\b(?:(?:from|at) )?(?:(?:the |this |that )?same (?:restaurant|place)"
+        r"(?: (?:as|in|from) (?:the |my )?cart)?|(?:this|that) (?:place|restaurant)|"
+        r"(?:the )?restaurant (?:in|from) (?:the |my )?cart|from there)\b"
+    )
+    plan.same_place = bool(reference.search(clean))
+    if plan.same_place:
+        clean = reference.sub(" ", clean).strip()
+    if plan.more or plan.other or plan.same_place or text in {"show swaps", "show replacements"}:
+        plan.browse = True
     rest = re.search(r"\bfrom\s+([^,?.!]+?)(?=\s+(?:under|within|for|in \d|without|with)\b|[,?.!]|$)", clean)
     rid = re.search(r"\br\d{3}\b", clean)
     if rid:
@@ -240,7 +259,7 @@ def parse(message: str) -> Intent:
             r"([a-z]+)\b", clean,
         )
         if named and named[1] not in NUMBERS + [
-            "food", "something", "breakfast", "lunch", "dinner", "meal", "anything",
+            "any", "another", "other", "different", "food", "something", "breakfast", "lunch", "dinner", "meal", "anything",
             "light", "whatever", "snack", "the", "it", "me", "some", "portions", "no", "without",
         ] and not MODEL.predict(named[1]) and not cuisines:
             plan.query = named[1]

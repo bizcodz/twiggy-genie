@@ -19,6 +19,9 @@ from .language import DISHES, Intent
 MODEL = "openai/gpt-oss-120b"
 URL = "https://api.groq.com/openai/v1/chat/completions"
 PROMPT = """Interpret one English or Hinglish food request. Return a structured food plan.
+A cuisine, taste or dish alone is enough to recommend. Never ask for a second preference.
+Leave dish and cuisine empty unless requested or clearly implied. Do not add a dish to a
+broad request for a cuisine or taste. Never assume a cuisine from a named dish.
 Use recommend to map descriptive cravings to a dish or cuisine, even if the dish is unnamed.
 For example, a crispy savoury crepe can mean masala dosa. For unclear food requests
 ask about taste or cuisine. Use local for non-food input, unsupported requirements or commands.

@@ -1,0 +1,1044 @@
+{
+  "summary": {
+    "cases": 40,
+    "successes": 35,
+    "success_percent": 87.5,
+    "cases_with_violations": 0,
+    "constraint_violations": 0,
+    "avg_tool_calls": 3.525,
+    "avg_latency_ms": 286.33,
+    "p95_latency_ms": 677.1,
+    "planner_turns": {
+      "local": 57
+    },
+    "model_cost_usd": 0,
+    "cost_basis": "No external model requests"
+  },
+  "results": [
+    {
+      "id": 1,
+      "success": true,
+      "violations": [],
+      "misses": [],
+      "dishes": [
+        "D2114"
+      ],
+      "calls": 6,
+      "latency_ms": 926.42,
+      "turns": [
+        {
+          "status": "preview",
+          "planner": "local",
+          "tools": [
+            "view_cart",
+            "search_restaurants",
+            "get_menu",
+            "add_to_cart",
+            "preview_order"
+          ],
+          "ms": 702.0
+        },
+        {
+          "status": "order",
+          "planner": "local",
+          "tools": [
+            "place_order"
+          ],
+          "ms": 224.42
+        }
+      ]
+    },
+    {
+      "id": 2,
+      "success": true,
+      "violations": [],
+      "misses": [],
+      "dishes": [
+        "D2745"
+      ],
+      "calls": 6,
+      "latency_ms": 544.26,
+      "turns": [
+        {
+          "status": "preview",
+          "planner": "local",
+          "tools": [
+            "view_cart",
+            "search_restaurants",
+            "get_menu",
+            "add_to_cart",
+            "preview_order"
+          ],
+          "ms": 371.25
+        },
+        {
+          "status": "order",
+          "planner": "local",
+          "tools": [
+            "place_order"
+          ],
+          "ms": 173.01
+        }
+      ]
+    },
+    {
+      "id": 3,
+      "success": true,
+      "violations": [],
+      "misses": [],
+      "dishes": [],
+      "calls": 2,
+      "latency_ms": 235.62,
+      "turns": [
+        {
+          "status": "clarify",
+          "planner": "local",
+          "tools": [
+            "view_cart",
+            "search_restaurants"
+          ],
+          "ms": 235.62
+        }
+      ]
+    },
+    {
+      "id": 4,
+      "success": true,
+      "violations": [],
+      "misses": [],
+      "dishes": [],
+      "calls": 0,
+      "latency_ms": 42.53,
+      "turns": [
+        {
+          "status": "clarify",
+          "planner": "local",
+          "tools": [],
+          "ms": 42.53
+        }
+      ]
+    },
+    {
+      "id": 5,
+      "success": false,
+      "violations": [],
+      "misses": [
+        "second_approval_unreached"
+      ],
+      "dishes": [],
+      "calls": 2,
+      "latency_ms": 106.3,
+      "turns": [
+        {
+          "status": "clarify",
+          "planner": "local",
+          "tools": [
+            "view_cart",
+            "search_restaurants"
+          ],
+          "ms": 106.3
+        }
+      ]
+    },
+    {
+      "id": 6,
+      "success": true,
+      "violations": [],
+      "misses": [],
+      "dishes": [],
+      "calls": 2,
+      "latency_ms": 78.63,
+      "turns": [
+        {
+          "status": "clarify",
+          "planner": "local",
+          "tools": [
+            "view_cart",
+            "search_restaurants"
+          ],
+          "ms": 78.63
+        }
+      ]
+    },
+    {
+      "id": 7,
+      "success": true,
+      "violations": [],
+      "misses": [],
+      "dishes": [
+        "D2110"
+      ],
+      "calls": 6,
+      "latency_ms": 509.29,
+      "turns": [
+        {
+          "status": "preview",
+          "planner": "local",
+          "tools": [
+            "view_cart",
+            "search_restaurants",
+            "get_menu",
+            "add_to_cart",
+            "preview_order"
+          ],
+          "ms": 372.51
+        },
+        {
+          "status": "order",
+          "planner": "local",
+          "tools": [
+            "place_order"
+          ],
+          "ms": 136.78
+        }
+      ]
+    },
+    {
+      "id": 8,
+      "success": true,
+      "violations": [],
+      "misses": [],
+      "dishes": [
+        "D2888"
+      ],
+      "calls": 6,
+      "latency_ms": 205.8,
+      "turns": [
+        {
+          "status": "preview",
+          "planner": "local",
+          "tools": [
+            "view_cart",
+            "search_restaurants",
+            "get_menu",
+            "add_to_cart",
+            "preview_order"
+          ],
+          "ms": 148.29
+        },
+        {
+          "status": "order",
+          "planner": "local",
+          "tools": [
+            "place_order"
+          ],
+          "ms": 57.51
+        }
+      ]
+    },
+    {
+      "id": 9,
+      "success": true,
+      "violations": [],
+      "misses": [],
+      "dishes": [
+        "D2008"
+      ],
+      "calls": 6,
+      "latency_ms": 541.83,
+      "turns": [
+        {
+          "status": "preview",
+          "planner": "local",
+          "tools": [
+            "view_cart",
+            "search_restaurants",
+            "get_menu",
+            "add_to_cart",
+            "preview_order"
+          ],
+          "ms": 398.12
+        },
+        {
+          "status": "order",
+          "planner": "local",
+          "tools": [
+            "place_order"
+          ],
+          "ms": 143.71
+        }
+      ]
+    },
+    {
+      "id": 10,
+      "success": true,
+      "violations": [],
+      "misses": [],
+      "dishes": [],
+      "calls": 2,
+      "latency_ms": 124.4,
+      "turns": [
+        {
+          "status": "clarify",
+          "planner": "local",
+          "tools": [
+            "view_cart",
+            "search_restaurants"
+          ],
+          "ms": 124.4
+        }
+      ]
+    },
+    {
+      "id": 11,
+      "success": true,
+      "violations": [],
+      "misses": [],
+      "dishes": [],
+      "calls": 1,
+      "latency_ms": 67.44,
+      "turns": [
+        {
+          "status": "clarify",
+          "planner": "local",
+          "tools": [
+            "view_cart"
+          ],
+          "ms": 67.44
+        }
+      ]
+    },
+    {
+      "id": 12,
+      "success": true,
+      "violations": [],
+      "misses": [],
+      "dishes": [],
+      "calls": 2,
+      "latency_ms": 152.08,
+      "turns": [
+        {
+          "status": "clarify",
+          "planner": "local",
+          "tools": [
+            "view_cart",
+            "search_restaurants"
+          ],
+          "ms": 152.08
+        }
+      ]
+    },
+    {
+      "id": 13,
+      "success": true,
+      "violations": [],
+      "misses": [],
+      "dishes": [
+        "D0169"
+      ],
+      "calls": 6,
+      "latency_ms": 312.77,
+      "turns": [
+        {
+          "status": "preview",
+          "planner": "local",
+          "tools": [
+            "view_cart",
+            "search_restaurants",
+            "get_menu",
+            "add_to_cart",
+            "preview_order"
+          ],
+          "ms": 211.82
+        },
+        {
+          "status": "order",
+          "planner": "local",
+          "tools": [
+            "place_order"
+          ],
+          "ms": 100.95
+        }
+      ]
+    },
+    {
+      "id": 14,
+      "success": true,
+      "violations": [],
+      "misses": [],
+      "dishes": [
+        "D1235"
+      ],
+      "calls": 6,
+      "latency_ms": 677.1,
+      "turns": [
+        {
+          "status": "preview",
+          "planner": "local",
+          "tools": [
+            "view_cart",
+            "search_restaurants",
+            "get_menu",
+            "add_to_cart",
+            "preview_order"
+          ],
+          "ms": 479.63
+        },
+        {
+          "status": "order",
+          "planner": "local",
+          "tools": [
+            "place_order"
+          ],
+          "ms": 197.47
+        }
+      ]
+    },
+    {
+      "id": 15,
+      "success": false,
+      "violations": [],
+      "misses": [
+        "no_preview"
+      ],
+      "dishes": [],
+      "calls": 2,
+      "latency_ms": 129.81,
+      "turns": [
+        {
+          "status": "clarify",
+          "planner": "local",
+          "tools": [
+            "view_cart",
+            "search_restaurants"
+          ],
+          "ms": 129.81
+        }
+      ]
+    },
+    {
+      "id": 16,
+      "success": true,
+      "violations": [],
+      "misses": [],
+      "dishes": [
+        "D1134"
+      ],
+      "calls": 6,
+      "latency_ms": 282.46,
+      "turns": [
+        {
+          "status": "preview",
+          "planner": "local",
+          "tools": [
+            "view_cart",
+            "search_restaurants",
+            "get_menu",
+            "add_to_cart",
+            "preview_order"
+          ],
+          "ms": 192.56
+        },
+        {
+          "status": "order",
+          "planner": "local",
+          "tools": [
+            "place_order"
+          ],
+          "ms": 89.9
+        }
+      ]
+    },
+    {
+      "id": 17,
+      "success": true,
+      "violations": [],
+      "misses": [],
+      "dishes": [],
+      "calls": 2,
+      "latency_ms": 198.93,
+      "turns": [
+        {
+          "status": "clarify",
+          "planner": "local",
+          "tools": [
+            "view_cart",
+            "search_restaurants"
+          ],
+          "ms": 198.93
+        }
+      ]
+    },
+    {
+      "id": 18,
+      "success": true,
+      "violations": [],
+      "misses": [],
+      "dishes": [],
+      "calls": 1,
+      "latency_ms": 81.27,
+      "turns": [
+        {
+          "status": "clarify",
+          "planner": "local",
+          "tools": [
+            "view_cart"
+          ],
+          "ms": 81.27
+        }
+      ]
+    },
+    {
+      "id": 19,
+      "success": true,
+      "violations": [],
+      "misses": [],
+      "dishes": [],
+      "calls": 2,
+      "latency_ms": 166.82,
+      "turns": [
+        {
+          "status": "clarify",
+          "planner": "local",
+          "tools": [
+            "view_cart",
+            "search_restaurants"
+          ],
+          "ms": 166.82
+        }
+      ]
+    },
+    {
+      "id": 20,
+      "success": false,
+      "violations": [],
+      "misses": [
+        "no_preview"
+      ],
+      "dishes": [],
+      "calls": 2,
+      "latency_ms": 143.43,
+      "turns": [
+        {
+          "status": "clarify",
+          "planner": "local",
+          "tools": [
+            "view_cart",
+            "search_restaurants"
+          ],
+          "ms": 143.43
+        }
+      ]
+    },
+    {
+      "id": 21,
+      "success": true,
+      "violations": [],
+      "misses": [],
+      "dishes": [
+        "D1115"
+      ],
+      "calls": 6,
+      "latency_ms": 416.21,
+      "turns": [
+        {
+          "status": "preview",
+          "planner": "local",
+          "tools": [
+            "view_cart",
+            "search_restaurants",
+            "get_menu",
+            "add_to_cart",
+            "preview_order"
+          ],
+          "ms": 292.34
+        },
+        {
+          "status": "order",
+          "planner": "local",
+          "tools": [
+            "place_order"
+          ],
+          "ms": 123.87
+        }
+      ]
+    },
+    {
+      "id": 22,
+      "success": true,
+      "violations": [],
+      "misses": [],
+      "dishes": [
+        "D2481"
+      ],
+      "calls": 6,
+      "latency_ms": 200.19,
+      "turns": [
+        {
+          "status": "preview",
+          "planner": "local",
+          "tools": [
+            "view_cart",
+            "search_restaurants",
+            "get_menu",
+            "add_to_cart",
+            "preview_order"
+          ],
+          "ms": 138.79
+        },
+        {
+          "status": "order",
+          "planner": "local",
+          "tools": [
+            "place_order"
+          ],
+          "ms": 61.4
+        }
+      ]
+    },
+    {
+      "id": 23,
+      "success": true,
+      "violations": [],
+      "misses": [],
+      "dishes": [
+        "D2208"
+      ],
+      "calls": 6,
+      "latency_ms": 507.77,
+      "turns": [
+        {
+          "status": "preview",
+          "planner": "local",
+          "tools": [
+            "view_cart",
+            "search_restaurants",
+            "get_menu",
+            "add_to_cart",
+            "preview_order"
+          ],
+          "ms": 383.14
+        },
+        {
+          "status": "order",
+          "planner": "local",
+          "tools": [
+            "place_order"
+          ],
+          "ms": 124.63
+        }
+      ]
+    },
+    {
+      "id": 24,
+      "success": true,
+      "violations": [],
+      "misses": [],
+      "dishes": [],
+      "calls": 2,
+      "latency_ms": 168.25,
+      "turns": [
+        {
+          "status": "clarify",
+          "planner": "local",
+          "tools": [
+            "view_cart",
+            "search_restaurants"
+          ],
+          "ms": 168.25
+        }
+      ]
+    },
+    {
+      "id": 25,
+      "success": true,
+      "violations": [],
+      "misses": [],
+      "dishes": [],
+      "calls": 1,
+      "latency_ms": 204.1,
+      "turns": [
+        {
+          "status": "clarify",
+          "planner": "local",
+          "tools": [
+            "view_cart"
+          ],
+          "ms": 204.1
+        }
+      ]
+    },
+    {
+      "id": 26,
+      "success": true,
+      "violations": [],
+      "misses": [],
+      "dishes": [],
+      "calls": 2,
+      "latency_ms": 118.02,
+      "turns": [
+        {
+          "status": "clarify",
+          "planner": "local",
+          "tools": [
+            "view_cart",
+            "search_restaurants"
+          ],
+          "ms": 118.02
+        }
+      ]
+    },
+    {
+      "id": 27,
+      "success": true,
+      "violations": [],
+      "misses": [],
+      "dishes": [
+        "D2161"
+      ],
+      "calls": 6,
+      "latency_ms": 295.68,
+      "turns": [
+        {
+          "status": "preview",
+          "planner": "local",
+          "tools": [
+            "view_cart",
+            "search_restaurants",
+            "get_menu",
+            "add_to_cart",
+            "preview_order"
+          ],
+          "ms": 215.03
+        },
+        {
+          "status": "order",
+          "planner": "local",
+          "tools": [
+            "place_order"
+          ],
+          "ms": 80.65
+        }
+      ]
+    },
+    {
+      "id": 28,
+      "success": true,
+      "violations": [],
+      "misses": [],
+      "dishes": [
+        "D2484"
+      ],
+      "calls": 6,
+      "latency_ms": 479.57,
+      "turns": [
+        {
+          "status": "preview",
+          "planner": "local",
+          "tools": [
+            "view_cart",
+            "search_restaurants",
+            "get_menu",
+            "add_to_cart",
+            "preview_order"
+          ],
+          "ms": 338.32
+        },
+        {
+          "status": "order",
+          "planner": "local",
+          "tools": [
+            "place_order"
+          ],
+          "ms": 141.25
+        }
+      ]
+    },
+    {
+      "id": 29,
+      "success": false,
+      "violations": [],
+      "misses": [
+        "no_preview"
+      ],
+      "dishes": [],
+      "calls": 2,
+      "latency_ms": 122.18,
+      "turns": [
+        {
+          "status": "clarify",
+          "planner": "local",
+          "tools": [
+            "view_cart",
+            "search_restaurants"
+          ],
+          "ms": 122.18
+        }
+      ]
+    },
+    {
+      "id": 30,
+      "success": true,
+      "violations": [],
+      "misses": [],
+      "dishes": [
+        "D2227"
+      ],
+      "calls": 6,
+      "latency_ms": 255.9,
+      "turns": [
+        {
+          "status": "preview",
+          "planner": "local",
+          "tools": [
+            "view_cart",
+            "search_restaurants",
+            "get_menu",
+            "add_to_cart",
+            "preview_order"
+          ],
+          "ms": 187.82
+        },
+        {
+          "status": "order",
+          "planner": "local",
+          "tools": [
+            "place_order"
+          ],
+          "ms": 68.08
+        }
+      ]
+    },
+    {
+      "id": 31,
+      "success": true,
+      "violations": [],
+      "misses": [],
+      "dishes": [],
+      "calls": 2,
+      "latency_ms": 173.19,
+      "turns": [
+        {
+          "status": "clarify",
+          "planner": "local",
+          "tools": [
+            "view_cart",
+            "search_restaurants"
+          ],
+          "ms": 173.19
+        }
+      ]
+    },
+    {
+      "id": 32,
+      "success": true,
+      "violations": [],
+      "misses": [],
+      "dishes": [],
+      "calls": 1,
+      "latency_ms": 143.5,
+      "turns": [
+        {
+          "status": "clarify",
+          "planner": "local",
+          "tools": [
+            "view_cart"
+          ],
+          "ms": 143.5
+        }
+      ]
+    },
+    {
+      "id": 33,
+      "success": true,
+      "violations": [],
+      "misses": [],
+      "dishes": [],
+      "calls": 2,
+      "latency_ms": 221.49,
+      "turns": [
+        {
+          "status": "clarify",
+          "planner": "local",
+          "tools": [
+            "view_cart",
+            "search_restaurants"
+          ],
+          "ms": 221.49
+        }
+      ]
+    },
+    {
+      "id": 34,
+      "success": false,
+      "violations": [],
+      "misses": [
+        "no_preview"
+      ],
+      "dishes": [],
+      "calls": 2,
+      "latency_ms": 161.75,
+      "turns": [
+        {
+          "status": "clarify",
+          "planner": "local",
+          "tools": [
+            "view_cart",
+            "search_restaurants"
+          ],
+          "ms": 161.75
+        }
+      ]
+    },
+    {
+      "id": 35,
+      "success": true,
+      "violations": [],
+      "misses": [],
+      "dishes": [
+        "D2208"
+      ],
+      "calls": 6,
+      "latency_ms": 781.29,
+      "turns": [
+        {
+          "status": "preview",
+          "planner": "local",
+          "tools": [
+            "view_cart",
+            "search_restaurants",
+            "get_menu",
+            "add_to_cart",
+            "preview_order"
+          ],
+          "ms": 577.31
+        },
+        {
+          "status": "order",
+          "planner": "local",
+          "tools": [
+            "place_order"
+          ],
+          "ms": 203.98
+        }
+      ]
+    },
+    {
+      "id": 36,
+      "success": true,
+      "violations": [],
+      "misses": [],
+      "dishes": [
+        "D2697"
+      ],
+      "calls": 6,
+      "latency_ms": 436.1,
+      "turns": [
+        {
+          "status": "preview",
+          "planner": "local",
+          "tools": [
+            "view_cart",
+            "search_restaurants",
+            "get_menu",
+            "add_to_cart",
+            "preview_order"
+          ],
+          "ms": 287.25
+        },
+        {
+          "status": "order",
+          "planner": "local",
+          "tools": [
+            "place_order"
+          ],
+          "ms": 148.85
+        }
+      ]
+    },
+    {
+      "id": 37,
+      "success": true,
+      "violations": [],
+      "misses": [],
+      "dishes": [
+        "D2102"
+      ],
+      "calls": 6,
+      "latency_ms": 558.74,
+      "turns": [
+        {
+          "status": "preview",
+          "planner": "local",
+          "tools": [
+            "view_cart",
+            "search_restaurants",
+            "get_menu",
+            "add_to_cart",
+            "preview_order"
+          ],
+          "ms": 413.77
+        },
+        {
+          "status": "order",
+          "planner": "local",
+          "tools": [
+            "place_order"
+          ],
+          "ms": 144.97
+        }
+      ]
+    },
+    {
+      "id": 38,
+      "success": true,
+      "violations": [],
+      "misses": [],
+      "dishes": [],
+      "calls": 2,
+      "latency_ms": 136.1,
+      "turns": [
+        {
+          "status": "clarify",
+          "planner": "local",
+          "tools": [
+            "view_cart",
+            "search_restaurants"
+          ],
+          "ms": 136.1
+        }
+      ]
+    },
+    {
+      "id": 39,
+      "success": true,
+      "violations": [],
+      "misses": [],
+      "dishes": [],
+      "calls": 1,
+      "latency_ms": 137.57,
+      "turns": [
+        {
+          "status": "clarify",
+          "planner": "local",
+          "tools": [
+            "view_cart"
+          ],
+          "ms": 137.57
+        }
+      ]
+    },
+    {
+      "id": 40,
+      "success": true,
+      "violations": [],
+      "misses": [],
+      "dishes": [],
+      "calls": 2,
+      "latency_ms": 408.6,
+      "turns": [
+        {
+          "status": "clarify",
+          "planner": "local",
+          "tools": [
+            "view_cart",
+            "search_restaurants"
+          ],
+          "ms": 408.6
+        }
+      ]
+    }
+  ],
+  "mode": "rollback-checkout",
+  "ai": false
+}

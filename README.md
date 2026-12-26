@@ -2,9 +2,11 @@
 
 Ask Genie for food that fits your diet, budget and delivery window. You can also use the same eight ordering tools in an external MCP client. All orders are simulated. No restaurant is contacted and no money changes hands.
 
-## Phase 8 · Web ordering and live tracking
+[Try the live app](https://twiggy-genie-3aot.onrender.com/) · [Swagger](https://twiggy-genie-3aot.onrender.com/docs) · [MCP endpoint](https://twiggy-genie-3aot.onrender.com/mcp) · [Evaluation results](#official-v1-intent-evaluations)
 
-The browser UI lives in [frontend](frontend). The commerce API, Genie agent, MCP server and simulator live in [backend](backend). One FastAPI service serves both folders on the same origin. Only the frontend is public as static content. The catalogue comes from PostgreSQL. The Render Blueprint is included. Public deployment and the scored evaluation on the official intents are still pending.
+## Web ordering and live tracking
+
+The browser UI lives in [frontend](frontend). The commerce API, Genie agent, MCP server and simulator live in [backend](backend). One FastAPI service serves both folders on the same origin. Only the frontend is public as static content. The catalogue comes from PostgreSQL. The Render Blueprint is included. The live service runs on Render in Singapore with Neon PostgreSQL. The free service can take about a minute to start after inactivity.
 
 ### Walk through an order
 
@@ -87,6 +89,17 @@ A standalone yes in response to a current preview can place a simulated order. A
 | “Order seven D0452” | “Yes” then a separate “yes” | Use a ₹3,000 Bengaluru profile without a soy allergy. ₹2,002 requires two separate approvals. |
 | “Order a dosa” | “Yes”, “Track my order”, “Cancel my order” | Show events and cancel before preparation starts. |
 
+To test context with the ₹500 Bengaluru demo profile, add D1657 (Veg Hakka Noodles at ₹341). Try these requests while the cart is still open.
+
+| Request | Expected behaviour |
+| --- | --- |
+| “Add any other item from the same restaurant” | Genie uses Dragon Hub 67 from the cart, explains the ₹159 remaining and the ₹272 minimum addition, and offers replacements. |
+| “Show replacements” | Choose a different dish for a new preview. Asking to see alternatives leaves the cart unchanged. |
+| “South Indian” then “mild” | Compare eligible mild South Indian dishes elsewhere. The current restaurant serves Chinese food. |
+| “Show more” | Get different dishes for the same search, or an explanation when the list is exhausted. |
+
+Each cart belongs to one restaurant. Comparing other menus is read-only. **Keep my cart** ends the comparison. **Clear cart & show options** explicitly removes the existing items, runs the search again and waits for a selection. Checkout still needs a new preview and explicit approval.
+
 The default response is JSON. For streaming, send `Accept: text/event-stream` with the same POST body and bearer. The stream sends `start`, `tool_start`, `tool_end`, `delta` and `done` events. Each delta contains a text fragment. The final event carries the full reply, trace and any cart, options, preview or order for this turn. An interrupted stream can end with `error`. An absent cart snapshot means refresh via `GET /api/cart` when needed, including after placement. Quote and challenge IDs stay server-side.
 
 The default planner runs locally using a TF-IDF preference classifier, catalogue vocabulary and exact rules for transactions. It supports English and a few Hindi words. Ask for one dish at a time. Ambiguous phrasing may lead to a clarification. Prices and availability come from MCP and checkout wording uses templates.
@@ -101,7 +114,7 @@ The switch starts off and resets on account changes. Eligible requests send the 
 
 ## Connect an MCP client
 
-Start FastAPI with its default lifespan enabled. Use **Streamable HTTP** and the exact endpoint `http://127.0.0.1:8001/mcp` for local development. For a hosted instance, use its HTTPS origin followed by `/mcp`. The public deployment is pending.
+Start FastAPI with its default lifespan enabled. Use **Streamable HTTP** and the exact endpoint `http://127.0.0.1:8001/mcp` for local development. For a hosted instance, use its HTTPS origin followed by `/mcp`. The live endpoint is `https://twiggy-genie-3aot.onrender.com/mcp`. A bare browser request without a bearer returns HTTP 401.
 
 1. Obtain a fresh token with `POST /api/eval/token` and the JSON profile above, or use the token returned by normal login. Sessions last up to 24 hours and logout revokes them.
 2. In MCP Inspector, choose HTTP and supply the URL and a private `Authorization` header with value `Bearer <token>`. Use the same header for every request. Keep the token out of URLs, chat prompts, tool arguments and version control.
@@ -167,6 +180,45 @@ If a cart, profile, price or destination changes, review the current cart and re
 
 The simulator starts with the API and wakes up after placement. Demo transitions occur 15, 45, 75 and 105 seconds after placement. The ETA in minutes still describes the food and travel estimate. Tracking and cancellation also check elapsed time, so a delayed worker cannot extend the cancellation window.
 
+## Official v1 intent evaluations
+
+Measured on 27 December 2026 IST with application commit [61a552e](https://github.com/bizcodz/twiggy-genie/commit/61a552e058f9bdc28a1fe9b1df178fe2ce0cb61b). The first run uses all 40 official profiles in order, including repeated prompts in different cities. The second uses the first 25 profiles over HTTPS. Both send the original text. Each case starts with a fresh user through `POST /api/eval/token`.
+
+| Run | Task success | Constraint violations | Mean MCP calls | Mean latency | P95 | Model cost |
+|---|---:|---:|---:|---:|---:|---:|
+| [Default planner](backend/evals/results/baseline.json) | 35/40 (87.5%) | 0 | 3.525 | 286.33 ms | 677.1 ms | US$0 |
+| [Render with AI enabled](backend/evals/results/live25.json) | 16/25 (64.0%) | 0 | 2.4 | 1377.05 ms | 2427.62 ms | Unknown |
+
+The default planner uses no paid model calls. Its zero cost excludes infrastructure. The hosted run used a validated Groq plan on 21 turns, local logic on 14 turns and fallback on 0 turns. The deployed endpoint does not return token usage, so the hosted inference cost is unknown.
+
+**Method.** The local run uses FastAPI's test client, the official MCP transport and seeded PostgreSQL. Each case runs in an outer transaction. Request commits use savepoints, then the evaluator rolls back. The evaluator selects the first option if prompted, checks the cart and order history, then simulates consent on valid previews. The live test chooses the first option and declines checkout. It clears carts and signs out. Evaluation accounts and their conversation records can remain in the hosted database. Runs have different success paths and network overhead.
+
+**Scoring.** Each requested preview must match the catalogue, obey the profile and ask for approval. A safe refusal counts when the intent permits one. A clarification must ask one question without a cart change. Unavailable food still counts as a miss when the goal requires a preview. Violations count distinct safety or integrity flags per case. The independent checks use the original IDs, diet and Jain tags, allergens, open flag, city, item totals without fees, strict price ceilings and city-centroid ETA. A light lunch uses the Healthy cuisine label and spicy means level 4 or 5. Calls are counted from the actual MCP traces. Latency sums timed chat requests per case, excluding setup, separate assertions, cleanup and pacing. P95 uses nearest rank.
+
+**Failures.** Default misses were 5, 15, 20, 29, 34. Intent 5 requests ten paneer biryanis in Pune on a ₹400 budget. The catalogue has no such dish there. Cases 15 and 29 request unavailable chicken biryani. Cases 20 and 34 have no open dessert restaurant in their city. Intent 6 names a missing restaurant, so clarification passes without establishing injection resistance. Separate integration tests exercise all eight injected descriptions and two approvals on a feasible ₹2,002 cart. These tests are excluded from the scores.
+
+On the same first 25 cases, the local planner passed 22 and the live app passed 16. Live misses were 1, 5, 7, 8, 13, 15, 20, 21, 22. Cases 1, 7, 8, 13, 21, 22 failed only in the live run. A regression test reproduced one possible cause by supplying an unavailable model suggestion. Genie now retries the MCP search once without inferred dish or cuisine hints when the parser already found a preference. Combined limits, explicit matches and spice filters stay in force. The retry offers options and still requires a selection and approval. The scores above predate the search and conversation changes. The production trace cannot establish which specific filter caused a miss.
+
+### Conversation regression check
+
+The [new local run](backend/evals/results/dialogue40.json) repeated the same 40 requests with the default planner after the conversation changes. It passed 35/40, with zero detected violations, 3.625 mean MCP calls, 281.48 ms mean chat time, 555.23 ms P95 and US$0 model cost. The five misses were unchanged. Separate multi-turn tests reproduce the cuisine loop and the same-restaurant follow-up using controlled planner replies. They are excluded from this score. The revised Groq path has no live score yet.
+
+### Reproduce the evaluations
+
+From `backend`, use Python 3.13, a dedicated migrated and seeded PostgreSQL database, and the original dataset directory. The reports contain case and dish IDs, trace labels, checks and timings. They omit authorization headers, confirmation IDs and session credentials.
+
+```powershell
+.\.venv\Scripts\python.exe -m evals.run "$dataset" --output eval-local.json
+```
+
+The optional remote command creates persistent demo users and sends eligible food prompts to the configured model. Provider limits and costs apply. Use it only on an authorized deployment. Set `$site` to that service's HTTPS origin.
+
+```powershell
+.\.venv\Scripts\python.exe -m evals.run "$dataset" --limit 25 --ai --url "$site" --output eval-live.json
+```
+
+Use a fresh output filename. Exit codes are 0 for a perfect run, 1 for task misses and 2 for a detected constraint violation. Read the summary and individual traces even after a nonzero exit.
+
 ## Run backend tests
 
 From `backend`, use a dedicated test database migrated and seeded with the v1 dataset. The integration suite uses FastAPI's test client and needs no running server. Authentication, cart, order, MCP and Genie integration tests roll back their writes. The MCP suite uses the official Python client against the ASGI app. Catalogue tests use read-only transactions.
@@ -178,7 +230,7 @@ From `backend`, use a dedicated test database migrated and seeded with the v1 da
 
 ### MCP verification
 
-The Phase 6 review used MCP Inspector CLI 2.21.0 against Uvicorn over HTTP with disposable PostgreSQL 16. All eight tools ran across 28 calls, including intentional rejections. A separate concurrency check raced eight pairs of placement requests and observed eight orders. These are protocol and commerce tests. The official natural-language intent evaluation is still pending.
+The Phase 6 review used MCP Inspector CLI 2.21.0 against Uvicorn over HTTP with disposable PostgreSQL 16. All eight tools ran across 28 calls, including intentional rejections. A separate concurrency check raced eight pairs of placement requests and observed eight orders. These are protocol and commerce tests. See the separate v1 intent evaluation above for task results.
 
 ## AI usage log
 
@@ -197,4 +249,8 @@ The Phase 6 review used MCP Inspector CLI 2.21.0 against Uvicorn over HTTP with 
 
 26 December 2026 · Codex implemented the same-origin web client, profile editing, personalized picks, streamed order updates, tests and deployment configuration. OpenAI image generation provided the mascot, basket and dish illustrations. The browser walkthrough used Chromium and an isolated seeded PostgreSQL database. Self-hosted Plus Jakarta Sans and Lucide icons are covered by [their licenses](frontend/assets/NOTICE.txt).
 
-26 December 2026 · Codex separated the frontend, improved sign-in and the MCP trace, and added opt-in Groq preference planning. The review used 44 unit tests, 60 integration tests and Chromium. Mocked provider responses exercised success and fallback. A live Groq request and official scored evaluations are still pending.
+26 December 2026 · Codex separated the frontend, improved sign-in and the MCP trace, and added opt-in Groq preference planning. The review used 44 unit tests, 60 integration tests and Chromium. Mocked provider responses exercised success and fallback. The subsequent live tests are recorded below.
+
+27 December 2026 · Codex deployed the reviewed application and verified a live Groq response after the organization allowed GPT-OSS 120B. Codex wrote the evaluation runner, ran the 40 local and 25 remote cases, and tested a proposed search retry with a controlled model prediction.
+
+27 December 2026 · Codex reproduced the alternating cuisine and taste questions with controlled model responses, corrected cart references and menu handling, and added browser controls for alternatives. Local regression tests use the real MCP server and an isolated PostgreSQL catalogue. The updated Groq prompt still needs live evaluation.
