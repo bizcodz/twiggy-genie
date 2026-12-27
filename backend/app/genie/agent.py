@@ -9,7 +9,7 @@ from .client import ToolFailure, Tools
 from .dialogue import DIETS, MEAT, conflict, keep_browse, reference
 from .hinglish import HINDI_ERRORS, hinglish, localized_question
 from .language import Clarify, Intent, normalize, parse
-from .llm import food_context, interpret, opening, planning_mode, refine
+from .llm import LOG, food_context, interpret, opening, planning_mode, refine
 from .state import Reply, Turn, wants_usual
 from .suggestions import city_options, family, offer, recall, remember, restore, with_place
 
@@ -470,12 +470,15 @@ async def follow_up(turn: Turn, tools: Tools, message: str, plan: Intent, use_ai
             advice = await interpret(message, context)
             if advice and advice.intent in {"compare", "recommend"} and advice.limits() == Limits():
                 plan.opener = opening(advice.opening, hindi=bool(hindi))
-                turn.planner = "groq" if plan.opener or advice.focus else "fallback"
-                if advice.intent == "compare" and not text.startswith(("why", "kyun")):
+                if (advice.intent == "compare" and not text.startswith(("why", "kyun"))
+                        and 1 <= advice.focus <= len(choices)):
                     focus = advice.focus
+                turn.planner = "groq" if plan.opener or focus else "fallback"
             elif advice is None:
                 turn.planner = "fallback"
-        return ranked_reply(turn, plan, focus)
+        reply = ranked_reply(turn, plan, focus)
+        reply.selection_only = bool(focus and not plan.opener)
+        return reply
     if choices and not plan.quantity and re.search(r"\b(?:cheaper|kuch cheap)\b", text):
         plan.priority = "price"
         plan.browse = True
@@ -603,20 +606,32 @@ async def search(turn: Turn, tools: Tools, message: str, plan: Intent, use_ai: b
     result = await find_food(turn, tools, plan, cart, inferred)
     if mode == "shortlist" and result.options and not result.separate_cart:
         tools.emit("planning", {})
-        advice = await interpret(message, food_context(turn.context))
+        advice = await interpret(message, food_context(turn.context), shortlist=True)
         if advice is None:
             result.planner = turn.planner = "fallback"
         elif advice.intent in {"compare", "recommend"}:
             # Advice can highlight a filtered option. It cannot change its terms.
             lead = opening(advice.opening, hindi=bool(hindi))
             idx = (advice.focus or 1) - 1
-            if lead and 0 <= idx < len(result.options) and (not plan.priority or idx == 0):
+            in_bounds = 0 <= idx < len(result.options) and (not plan.priority or idx == 0)
+            if in_bounds and "{eta}" in lead and result.options[idx]["eta_minutes"] is None:
+                LOG.info("genie_planner wording=missing_eta")
+                lead = ""
+            # A safe slot can still contribute even if the prose is rejected.
+            picked = bool(advice.focus and len(result.options) > 1 and not plan.priority)
+            if in_bounds and (lead or picked):
+                result.selection_only = not lead
+                if not lead:
+                    lead = ("Meri pick {pick} hai. Iski rating {rating} hai." if hindi else
+                            "I’d go with {pick}. It’s rated {rating}.")
+                LOG.info("genie_planner applied=%s", "pick_only" if result.selection_only else "pick_and_wording")
                 turn.context["pick"] = result.pick_index = idx
                 result.planner = turn.planner = "groq"
                 suffix = result.message.removeprefix(result.option_prompt)
                 result.option_prompt = recommend(result.options[idx], turn.context["quantity"], bool(hindi), lead)
                 result.message = result.option_prompt + suffix
             else:
+                LOG.info("genie_planner rejected=%s", "slot" if not in_bounds else "no_usable_advice")
                 result.planner = turn.planner = "fallback"
     return result
 

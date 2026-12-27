@@ -140,3 +140,81 @@ class PlannerTests(IsolatedAsyncioTestCase):
         llm.refine(plan, prediction)
         self.assertIsNone(plan.limits.max_eta)
         self.assertIsNone(plan.limits.under)
+
+    async def test_shortlist_limits_output_to_existing_cards_and_safe_fields(self):
+        sentinel = "PRIVATE_MARKER"
+        context = {"1": {"rs": 341}, "2": {"rs": 272}}
+
+        def handler(request):
+            body = json.loads(request.content)
+            fmt = body["response_format"]["json_schema"]
+            self.assertEqual(fmt["name"], "shortlist_pick")
+            self.assertTrue(fmt["strict"])
+            schema = fmt["schema"]
+            self.assertFalse(schema["additionalProperties"])
+            self.assertEqual(set(schema["required"]), {"focus", "opening"})
+            self.assertEqual(schema["properties"]["focus"]["enum"], [1, 2])
+            self.assertEqual(json.loads(body["messages"][1]["content"])["food_context"], context)
+            data = json.dumps(dict(focus=2, opening="Try {pick} for lunch."))
+            return httpx.Response(200, json={"choices": [
+                {"message": {"content": data}, "finish_reason": "stop"},
+            ]})
+
+        client = httpx.AsyncClient(transport=httpx.MockTransport(handler))
+        with patch.object(llm, "AsyncClient", return_value=client), self.assertLogs(llm.LOG, "INFO") as out:
+            result = await llm.interpret(sentinel, context, shortlist=True)
+            assert result
+            self.assertEqual(result.focus, 2)
+            self.assertEqual(result.opening, "Try {pick} for lunch.")
+            self.assertFalse(result.dish)
+            self.assertEqual(len(llm.WINDOW), 1)
+        self.assertIn("validated=shortlist_pick", str(out.output))
+        self.assertNotIn(sentinel, str(out.output))
+        self.assertNotIn("Try {pick}", str(out.output))
+
+    async def test_invalid_slot_and_extra_fields_cannot_change_rank_or_constraints(self):
+        with patch.object(llm, "AsyncClient") as client:
+            self.assertIsNone(await llm.interpret("lunch", {}, shortlist=True))
+            client.assert_not_called()
+            self.assertEqual(len(llm.WINDOW), 0)
+        for data in (dict(focus=3), dict(focus=2, max_rupees=5000), dict(focus=True)):
+            def handler(_):
+                return httpx.Response(200, json={"choices": [
+                    {"message": {"content": json.dumps(dict(opening="Try {pick}", **data))},
+                     "finish_reason": "stop"}
+                ]})
+            client = httpx.AsyncClient(transport=httpx.MockTransport(handler))
+            with patch.object(llm, "AsyncClient", return_value=client):
+                self.assertIsNone(await llm.interpret("lunch", {"1": {}, "2": {}}, shortlist=True))
+
+    async def test_logging_is_redacted_and_distinguishes_failures(self):
+        marker = "PRIVATE_MARKER"
+
+        def timeout(_):
+            raise httpx.ReadTimeout(marker)
+
+        with self.assertLogs(llm.LOG, "INFO") as out:
+            for handler in (lambda _: httpx.Response(403, text=marker), timeout,
+                            lambda _: self.reply(intent=marker)):
+                self.assertIsNone(await self.predict(handler))
+            self.assertIsNone(await llm.interpret("lunch"))
+            self.assertIsNone(await llm.interpret("my phone is " + marker))
+            self.assertEqual(llm.opening("For a vegetarian lunch, try {pick}."), "")
+        log = str(out.output)
+        for reason in ("http=403", "transport=timeout", "invalid_schema", "minute_limit",
+                       "private_input", "wording=restricted_text"):
+            self.assertIn(reason, log)
+        for private in (marker, "test-only", "vegetarian", "crepe"):
+            self.assertNotIn(private, log)
+
+    async def test_provider_backoff_rounds_up_and_does_not_retry(self):
+        with self.assertLogs(llm.LOG, "INFO") as out:
+            with patch.object(llm, "monotonic", return_value=100):
+                self.assertIsNone(await self.predict(
+                    lambda _: httpx.Response(429, headers={"Retry-After": "90.3"})))
+            with patch.object(llm, "monotonic", return_value=190), patch.object(llm, "AsyncClient") as client:
+                self.assertIsNone(await llm.interpret("lunch"))
+                client.assert_not_called()
+        self.assertEqual(len(llm.WINDOW), 1)
+        self.assertIn("http=429 cooldown_s=91", str(out.output))
+        self.assertIn("skipped=cooldown", str(out.output))

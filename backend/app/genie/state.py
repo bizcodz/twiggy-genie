@@ -27,6 +27,7 @@ AIStatus = Literal["local", "groq", "fallback"]
 class Reply(BaseModel):
     language: Literal["en", "hinglish"] = "en"
     planner: AIStatus = "local"
+    selection_only: bool = False
     conversation_id: UUID
     turn_id: int
     status: Literal["chat", "clarify", "options", "preview", "confirm_again", "cart",

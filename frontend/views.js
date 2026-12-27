@@ -328,7 +328,7 @@ export function turnView(turn, latest, orders) {
   const browse = current && (r.options?.length > 1 || r.can_swap || r.separate_cart || r.has_more)
   return `<div class="question">${esc(question)}</div><article class="answer">
     <div class="by"><img src="${assets}mark.svg" alt=""> Genie
-      ${r.planner === 'groq' ? '<small class="aiStatus">Groq</small>' : r.planner === 'fallback' ? '<small class="aiStatus">Using local search</small>' : ''}
+      ${r.planner === 'groq' ? `<small class="aiStatus">${r.selection_only ? 'Groq pick' : 'Groq'}</small>` : r.planner === 'fallback' ? '<small class="aiStatus">Using local search</small>' : ''}
       ${latest && r.message && window.speechSynthesis && window.SpeechSynthesisUtterance ? btn('read', 'Volume2', 'Read or stop the latest reply') : ''}
     </div>
     <div class="tools">${traces(r.trace, turn.running)}</div>

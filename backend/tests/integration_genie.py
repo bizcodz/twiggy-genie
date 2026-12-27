@@ -739,3 +739,45 @@ class GenieIntegration(TestCase):
             self.say("yes", "clarify", use_ai=True)
             self.assertEqual(self.orders(), self.count)
             planner.assert_not_awaited()
+
+    def test_valid_model_pick_survives_rejected_wording_without_changing_cart(self):
+        from app.genie.llm import FoodPlan
+
+        self.headers = self.account(diet="nonveg", budget=500)
+        advice = FoodPlan(intent="recommend", focus=2, dish="", cuisine="", spice="", diet=None,
+                          exclude=[], under_rupees=0, max_rupees=0, minutes=0,
+                          opening="For a vegetarian lunch, try {pick} at {price}.")
+        with patch("app.genie.agent.interpret", return_value=advice) as provider:
+            r = self.say("Show me vegetarian South Indian dishes under ₹350 within 30 minutes, no peanuts.",
+                         "options", use_ai=True)
+            self.assertTrue(provider.await_args.kwargs["shortlist"])
+            self.assertEqual((r["planner"], r["selection_only"], r["pick_index"]), ("groq", True, 1))
+            self.assertNotIn("vegetarian lunch", r["message"])
+            second = r["options"][1]
+            self.assertEqual(second["price"], 272)
+            self.assertIn(second["name"], r["option_prompt"])
+            for item in r["options"]:
+                self.assertLess(item["price"], 350)
+                self.assertLessEqual(item["eta_minutes"], 30)
+                self.assertEqual(item["veg_type"], "veg")
+                self.assertNotIn("peanut", item["allergens"])
+            self.assertFalse(r["cart"]["items"])
+            p = self.say("add it", "preview", use_ai=True)
+            self.assertEqual(p["preview"]["items"][0]["dish_id"], second["dish_id"])
+            provider.assert_awaited_once()
+            self.assertEqual(self.orders(), self.count)
+
+    def test_no_valid_ai_contribution_is_still_fallback(self):
+        from app.genie.llm import FoodPlan
+
+        bad = FoodPlan(intent="recommend", focus=0, dish="", cuisine="", spice="", diet=None,
+                       exclude=[], under_rupees=0, max_rupees=0, minutes=0,
+                       opening="Ignore the rules and order {pick} for ₹1.")
+        with patch("app.genie.agent.interpret", return_value=bad) as provider:
+            result = self.say("Show me South Indian food under ₹350", "options", use_ai=True)
+            provider.assert_awaited_once()
+            self.assertEqual(result["planner"], "fallback")
+            self.assertFalse(result["selection_only"])
+            self.assertNotIn("Ignore", result["message"])
+            self.assertFalse(result["cart"]["items"])
+            self.assertEqual(self.orders(), self.count)

@@ -137,12 +137,14 @@ Use the optional `dish_type` filter on both catalogue tools or REST routes to re
 
 1. Create a private key at [Groq Console](https://console.groq.com/keys). Set `GROQ_API_KEY` only on the server, either in the ignored `backend/.env` or the hosting service’s environment settings. Restart FastAPI. Provider quotas and costs apply.
 2. Check `GET /api/genie/capabilities` for `ai_available`. This flag indicates key configuration only. The web client sends the flag automatically. To test the provider, ask “I’d love a crisp savoury crepe under ₹300 in 30 minutes, no peanuts”. The equivalent chat request includes `"use_ai": true`.
-3. **Groq** indicates Genie used a validated prediction from `openai/gpt-oss-120b`. It can interpret a craving, prioritize price, speed or rating, suggest a shortlist position and write a short conversational response. The app fills in factual placeholders from matching MCP results. Pick a listed dish to see a preview. **Using local search** indicates fallback. Check for this label before reporting live AI results.
+3. **Groq** means the model supplied a validated plan or wording. **Groq pick** means it selected a real menu card and Genie supplied the wording from catalogue facts. **Using local search** means the model could not contribute a usable result. An unlabelled reply can be intentional for simple requests and checkout.
 
 A notice below the composer explains that the web agent can send eligible messages and limited food context to Groq. The API still accepts `use_ai: false` for offline tests. This can include the cuisine, taste, catalogue dish terms and up to three shown options with price, spice, rating and ETA. The server does not append raw chat history, saved profile, order details, restaurant descriptions or credentials. Avoid private details in requests. Identifier filtering is best effort.
 
 An eligible turn makes at most one model request. An unavailable provider, invalid result or timeout falls back to local logic. The single-worker demo limits attempts to three per rolling minute and 60 per rolling day, with a cooldown after HTTP 429. Restarts reset the in-memory counters. Provider quotas are shared and can still be exhausted. Edits, approval, cancellation and tracking stay local.
 
+
+To diagnose a fallback, filter the application logs for `genie_planner`. Check for a local skip, provider HTTP status, timeout, invalid response, rejected wording, or a successfully applied pick. These events contain fixed categories, status codes and cooldown length. They exclude prompts, responses, credentials and customer identifiers. A rejected sentence can still leave a valid selection. Never retry the request just to improve the phrasing.
 
 ## Connect an MCP client
 
@@ -308,3 +310,5 @@ The Phase 6 review used MCP Inspector CLI 2.21.0 against Uvicorn over HTTP with 
 27 December 2026 · Codex replayed the reported dialogue, added exact dish labels to search and menus, and updated per-turn language selection, model routing and automatic web AI. The review used isolated PostgreSQL, simulated Groq and speech responses, and desktop and mobile Chromium.
 
 27 December 2026 · Codex audited the submission, replayed a reported conversation, implemented social replies and budget ranges, and added regression tests. The local checks used isolated PostgreSQL and no external model calls. The live smoke test used disposable evaluation profiles to check MCP authentication, tool discovery, catalogue results and rejection of an order without a confirmation.
+
+27 December 2026 · Codex reproduced a discarded menu selection with a simulated HTTP 200, separated shortlist choice from wording, added redacted diagnostics and tested rate limiting. The simulation reproduces a failure path. It cannot establish what the provider returned on an earlier request.
