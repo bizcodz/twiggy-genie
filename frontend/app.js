@@ -128,7 +128,7 @@ function render() {
   if ($('#ask')) {
     $('#ask').insertAdjacentHTML(
       'afterend',
-      `<div class="chatSettings">${aiAvailable ? `<span class="aiNotice">Groq may process food requests and menu choices. Leave out private details.</span>` : ''}${languageControl()}</div>`,
+      `<div class="chatSettings">${aiAvailable ? `<span class="aiNotice">An external AI service may process food requests and menu choices. Leave out private details.</span>` : ''}${languageControl()}</div>`,
     )
     scrollChat()
   }

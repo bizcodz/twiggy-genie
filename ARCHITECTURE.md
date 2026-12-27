@@ -1,6 +1,6 @@
 # Twiggy Genie architecture
 
-**Phase 10 · 27 December 2026**
+**27 December 2026**
 
 The FastAPI commerce API, PostgreSQL schema, seed importer, simulator, MCP transport and Genie API are implemented. FastAPI serves the browser client and the same-origin APIs. The Singapore Render service uses Neon PostgreSQL. The [evaluation section](README.md#official-v1-intent-evaluations) records the application version, test modes, limits and results.
 

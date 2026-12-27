@@ -1,6 +1,8 @@
 # Twiggy Genie dataset schema design
 
-Status: proposed PostgreSQL design; no migration or import applied.
+> Historical design notes. See the [implemented data model](ARCHITECTURE.md#entity-relationships) and [SQLAlchemy models](backend/app/models) for the current schema.
+
+These notes record the proposal before migration and import.
 Restaurants: id TEXT PRIMARY KEY; name, city, cuisine, description TEXT; lat and lng NUMERIC(9,6); rating NUMERIC(2,1); open\_hours TEXT; is\_open BOOLEAN; price\_band SMALLINT (1-4).
 Dishes: id TEXT PRIMARY KEY; restaurant\_id TEXT REFERENCES restaurants(id), indexed; name and veg\_type TEXT; jain\_friendly BOOLEAN; spice\_level SMALLINT (0-5; README says 1-5 but D0013 has 0).
 Dishes continued: allergens JSONB array of strings; price INTEGER (rupees); prep\_minutes INTEGER; rating NUMERIC(2,1). veg\_type is veg, egg or nonveg.

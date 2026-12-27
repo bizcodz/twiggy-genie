@@ -1697,12 +1697,24 @@ input[type='checkbox'] {
   }
 }
 
-.aiNotice,
-.aiStatus {
+.aiNotice {
   font-size: 12px;
   line-height: 1.45;
   color: #564870;
   font-weight: 500;
+}
+.aiStatus {
+  font-size: 12px;
+  font-weight: 700;
+  line-height: 1.5;
+  padding: 2px 8px;
+  border-radius: 7px;
+  color: #5636bd;
+  background: #f0ebff;
+}
+.aiStatus.local {
+  color: #524f62;
+  background: #efeff4;
 }
 .chatSettings {
   display: flex;
