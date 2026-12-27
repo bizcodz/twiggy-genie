@@ -29,7 +29,8 @@ def subject(saved: dict, hindi: bool) -> str:
             return dish + (" ya " if hindi else " or ") + saved["alternative"]
         return dish
     if filters.get("dish_type") == "nonveg":
-        return "non-veg" if hindi else "non-veg food"
+        heat = "spicy " if "min_spice" in filters else "mild " if "max_spice" in filters else ""
+        return heat + ("non-veg" if hindi else "non-veg food")
     cuisine = filters.get("cuisine", "")
     if cuisine == "Desserts":
         return "kuch meetha" if hindi else "dessert"
@@ -40,6 +41,27 @@ def subject(saved: dict, hindi: bool) -> str:
 def reference(turn: Turn, text: str) -> Reply | None:
     prev, hindi = turn.previous, turn.context.get("hinglish")
     saved = prev.get("search", {})
+    social = re.fullmatch(
+        r"(?:(?:hi|hey|hello|genie)[ ,]+)?(?P<repair>i (?:just )?(?:asked|said)(?: you)?[ ,]+)?"
+        r"(?:how (?:are|r) (?:you|u)(?: doing| today)?|how(?:'s| is) (?:it going|your day)|"
+        r"what's up|(?:aap |tum )?kais[aei] (?:ho|hain)(?: tum| aap)?|kya haal hai)"
+        r"(?:[ ,]+genie)?[?!.\s]*", text,
+    )
+    if social:
+        keep_browse(turn)
+        turn.context["social"] = True
+        if hindi:
+            reply = "Main badhiya hoon! Tum kaise ho?"
+        elif social["repair"]:
+            reply = "Sorry, I missed that. I’m doing well, thanks for asking!"
+        else:
+            reply = "I’m doing well, thanks for asking! How’s your day going?"
+        return turn.reply("chat", reply)
+    if prev.get("social") and re.fullmatch(
+            r"(?:(?:i'm|i am|doing) )?(?:good|great|fine|well|okay|badhiya|mast|theek(?: hoon)?)"
+            r"(?:[ ,]+thanks)?[.!]*", text):
+        keep_browse(turn)
+        return turn.reply("chat", "Achha laga sunke!" if hindi else "Glad to hear it!")
     if re.fullmatch(r"(?:what (?:did i|have i) (?:ask(?:ed)?(?: for)?|request)|"
                     r"what was my (?:last )?request|maine kya (?:bola|manga|maanga|pucha)(?: tha)?)\??", text):
         keep_browse(turn)
@@ -54,7 +76,9 @@ def reference(turn: Turn, text: str) -> Reply | None:
         notes = []
         if limits.get("under") is not None:
             notes.append(f"₹{limits['under']} se kam" if hindi else f"under ₹{limits['under']}")
-        if limits.get("max_total") is not None:
+        if saved.get("min_total") is not None and limits.get("max_total") is not None:
+            notes.append(f"₹{saved['min_total']}–₹{limits['max_total']}")
+        elif limits.get("max_total") is not None:
             notes.append(f"₹{limits['max_total']} tak" if hindi else f"up to ₹{limits['max_total']}")
         if limits.get("max_eta"):
             notes.append(f"{limits['max_eta']} min mein" if hindi else f"within {limits['max_eta']} minutes")

@@ -23,6 +23,7 @@ class Filters(BaseModel):
     min_rating: float = Field(default=0, ge=0, le=5)
     min_spice: int = Field(default=0, ge=0, le=5)
     max_spice: int = Field(default=5, ge=0, le=5)
+    min_price: int = Field(default=0, ge=0, le=21_474_836)
     max_price: int | None = Field(default=None, ge=0, le=21_474_836)
     under: int | None = Field(default=None, ge=0, le=21_474_836)
     max_eta: int | None = Field(default=None, ge=1)
@@ -128,6 +129,7 @@ def _menus(db: Session, user: User, filters: Filters, restaurant_id=None) -> lis
     dishes = db.scalars(
         select(Dish).where(
             Dish.restaurant_id.in_(list(menus)),
+            Dish.price_paise >= filters.min_price * 100,
             Dish.price_paise <= filters.price_limit(user),
             Dish.spice_level.between(filters.min_spice, filters.max_spice),
         )

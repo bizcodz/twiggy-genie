@@ -667,3 +667,75 @@ class GenieIntegration(TestCase):
             self.assertIn("Order placed", placed["message"])
             self.assertEqual(self.orders(), self.count + 1)
             planner.assert_not_awaited()
+
+    def test_budget_followup_keeps_chilli_nonveg_and_card_positions(self):
+        self.headers = self.account(diet="nonveg", budget=500)
+        with patch("app.genie.agent.interpret") as planner:
+            self.say("hi", "clarify", use_ai=True)
+            for msg in ("how are you", "i asked how are you?"):
+                social = self.say(msg, "chat", use_ai=True)
+                self.assertIn("doing well", social["message"])
+                self.assertEqual(social["trace"], [])
+            self.say("ok fine i need something spicy in non veg", "options", use_ai=True)
+            meal = self.say("something more budget like around 200 to 250 and filling as well",
+                            "options", use_ai=True)
+            cards = meal["options"]
+            self.assertEqual([c["price"] for c in cards], [228, 204])
+            for dish in cards:
+                self.assertEqual(dish["veg_type"], "nonveg")
+                self.assertGreaterEqual(dish["spice_level"], 4)
+                self.assertNotIn("peanut", dish["allergens"])
+                self.assertIn("Combo", dish["name"])
+            self.assertIn("₹24", meal["option_prompt"])
+            self.assertIn("22 minutes longer", meal["option_prompt"])
+            again = self.say("i asked in non veg", "options", use_ai=True)
+            self.assertEqual(again["options"], cards)
+            self.assertIn("non-veg", again["option_prompt"])
+            preview = self.say("The first one", "preview", use_ai=True)
+            self.assertEqual(preview["preview"]["total"], 228)
+            self.assertEqual(preview["cart"]["items"][0]["dish_id"], cards[0]["dish_id"])
+            self.assertEqual(self.orders(), self.count)
+            self.say("Yes", "order", use_ai=True)
+            self.assertEqual(self.orders(), self.count + 1)
+            planner.assert_not_awaited()
+
+    def test_no_matches_do_not_fall_back_to_vegetarian_or_mild(self):
+        self.headers = self.account(diet="nonveg", budget=500)
+        self.say("spicy non veg", "options")
+        result = self.say("something filling ₹200–₹250 in 30 minutes", "clarify")
+        self.assertFalse(result["options"])
+        self.assertIn("₹200–₹250", result["message"])
+        self.assertIn("spicy non-veg", result["message"])
+        self.assertIn("30 minutes", result["message"])
+        retry = self.say("anything", "clarify")
+        self.assertIn("spicy non-veg", retry["message"])
+        self.assertIn("₹200–₹250", retry["message"])
+        self.assertFalse(retry["options"])
+        self.assertEqual(self.orders(), self.count)
+
+    def test_filling_never_overrides_diet_or_profile_budget(self):
+        self.headers = self.account(diet="veg", budget=210)
+        r = self.say("spicy non veg ₹200–250 and filling", "clarify")
+        self.assertFalse(r["options"])
+        over = self.say("show filling meals ₹300–400", "clarify")
+        self.assertFalse(over["options"])
+        self.assertEqual(self.orders(), self.count)
+
+    def test_band_applies_to_whole_cart_for_two_portions(self):
+        result = self.say("show 2 portions of D0452 between ₹570 and ₹580", "options")
+        self.assertEqual([i["price"] for i in result["options"]], [286])
+        quote = self.say("the first one", "preview")
+        self.assertEqual(quote["preview"]["total"], 572)
+        self.assertEqual(self.orders(), self.count)
+
+    def test_small_talk_can_change_language_but_cannot_confirm(self):
+        with patch("app.genie.agent.interpret") as planner:
+            self.say("order D0452", "preview")
+            for text, lang in (("kaise ho?", "hinglish"), ("mast", "hinglish"),
+                               ("how are you", "en"), ("I'm good", "en")):
+                reply = self.say(text, "chat", use_ai=True)
+                self.assertEqual(reply["language"], lang)
+                self.assertFalse(reply["trace"])
+            self.say("yes", "clarify", use_ai=True)
+            self.assertEqual(self.orders(), self.count)
+            planner.assert_not_awaited()

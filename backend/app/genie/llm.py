@@ -128,6 +128,8 @@ def food_context(previous: dict) -> dict:
     saved = previous.get("search", {})
     info = {k: v for k, v in saved.get("filters", {}).items()
             if k in ("cuisine", "min_spice", "max_spice")}
+    if saved.get("filters", {}).get("dish_type") == "nonveg":
+        info["dish_type"] = "nonveg"
     if saved.get("priority") in {"price", "rating", "speed"}:
         info["priority"] = saved["priority"]
     if saved.get("query") in DISHES:
@@ -149,6 +151,7 @@ def planning_mode(plan: Intent, *, hindi: bool, has_items: bool, continuation: b
     """Choose at most one model pass. The choice does not grant permission to edit a cart."""
     text = plan.text
     if (continuation or plan.same_place or plan.swap or plan.restaurant or plan.alternative
+            or plan.min_total is not None or plan.filling
             or plan.speech_repair or "dish_type" in plan.filters or re.fullmatch(r"D[0-9]{4}", plan.query)
             or text in {"anything", "kuch bhi", "kuch order karo", "order something for me"}):
         return "local"

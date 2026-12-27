@@ -19,7 +19,7 @@ WORDS = {
 
 HINDI = re.compile(
     r"[\u0900-\u097f]|\b(?:namaste|bhai|yaar|mujhe|chahiye|dikha\w*|batao|bataana|kuch|kya|kaisa|"
-    r"kaunsa|kaun|wala|wali|waala|wahi|aur|teekhi?|teekha|tikha|meetha|mithai|jaldi|sast\w+|"
+    r"kaise|badhiya|mast|theek|pet bhar\w*|kaunsa|kaun|wala|wali|waala|wahi|aur|teekhi?|teekha|tikha|meetha|mithai|jaldi|sast\w+|"
     r"th?od[aie]|zara|m(?:i|ee|e)th?aa?|mithas|mithaas|kh?aunga|khaana|khau|"
     r"chah?i?ye|chaiye|bh[ie]|karo|de do|pehla|pahla|doosra|dusra|teesra|"
     r"meri|mera|maine|toh|bolo|kyun?|kyon|hain?|hoon|kaafi|lagta|lagenge|milega|raha|"
@@ -94,6 +94,10 @@ HINDI_ERRORS = {
 
 def localized_question(message: str) -> str:
     """Shared safety refusals for parser, cart and stale-selection errors."""
+    if message.startswith("What price range"):
+        return "Kitne se kitne rupaye tak dekhun?"
+    if message.startswith("Is that a price range"):
+        return "Budget bata rahe ho ya kitni plates chahiye?"
     if "allergen" in message:
         return "Menu se ye confirm nahi kar sakta. Kaunsa allergen avoid karna hai?"
     if message.startswith(("Your cart changed", "Your cart has changed")):

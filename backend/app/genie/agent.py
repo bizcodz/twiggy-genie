@@ -194,6 +194,9 @@ async def find_food(
     cap = budget_cap(turn, limits)
     available = cap - cart["total"] + (old["subtotal"] if old else 0)
     args = filters(plan, limits, available, quantity)
+    if plan.min_total is not None:
+        remaining = plan.min_total - (cap - available)
+        args["min_price"] = max(0, (remaining + quantity - 1) // quantity)
     restaurant_id = cart["restaurant_id"]
     if plan.restaurant:
         if re.fullmatch(r"R\d{3}", plan.restaurant):
@@ -230,6 +233,17 @@ async def find_food(
             )
             count = f"{quantity} portions of " if quantity > 1 else ""
             window = f" in {limits.max_eta} minutes" if limits.max_eta else ""
+            if plan.min_total is not None:
+                turn.context["question"] = "price_range"
+                price_range = f"₹{plan.min_total:,}–₹{cap:,}"
+                if plan.min_total > cap:
+                    raise Clarify(f"Budget ₹{cap:,} hai. Iske andar kaunsi range chahiye?" if turn.context.get("hinglish")
+                                  else f"Your limit is ₹{cap:,}. What range within it should I use?")
+                spicy = "spicy " if "min_spice" in plan.filters else ""
+                raise Clarify(f"{price_range} mein {spicy}{target} nahi mila. Budget range badalni hai?"
+                              if turn.context.get("hinglish") else
+                              f"I couldn’t match {spicy}{target} at {price_range}{window}. "
+                              "What price range would you like to try?")
             if turn.context.get("hinglish"):
                 raise Clarify(f"₹{cap:,} ke budget mein {target} ka match nahi mila. Koi aur dish dikhaun?")
             raise Clarify(f"I couldn’t find {count}{target}{window} within ₹{cap:,} and your dietary limits. "
@@ -442,6 +456,7 @@ async def follow_up(turn: Turn, tools: Tools, message: str, plan: Intent, use_ai
         return turn.reply("cart", f"{lines(turn.cart)} comes to ₹{turn.cart['total']:,}. "
                           f"Estimated delivery is {turn.cart['eta_minutes']} min. Ask for a new preview to proceed.")
     if (choices and (plan.delegate or comparison(text)) and not plan.query and not plan.restaurant
+            and not plan.filling
             and plan.limits == Limits() and "cuisine" not in plan.filters and not plan.target
             and not plan.quantity and not plan.same_place):
         turn.cart = await tools.call("view_cart")
@@ -576,7 +591,7 @@ async def search(turn: Turn, tools: Tools, message: str, plan: Intent, use_ai: b
         value is not None for value in (plan.limits.under, plan.limits.max_total, plan.limits.max_eta)
     )
     if not (plan.query or plan.restaurant or plan.filters or plan.limits.diet or plan.swap
-            or plan.same_place or plan.more or plan.priority or plan.delegate
+            or plan.same_place or plan.more or plan.priority or plan.delegate or plan.filling
             or (cart["items"] and plan.other) or browse_by_limit):
         if not asked:
             turn.context.update(question="preference", limits=plan.limits.model_dump())

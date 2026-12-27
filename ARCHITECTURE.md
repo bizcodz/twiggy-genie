@@ -34,6 +34,10 @@ The browser fetches draft picks from `GET /api/restaurants/picks` using the exis
 
 ## Genie and conversation state
 
+Social turns preserve the current shortlist without carrying checkout authority. A budget follow-up can refine the same search while keeping the exact food type, spice and allergy restrictions. Genie treats a price band as a desired cart total. It subtracts the other lines and divides by the requested quantity, rounding the minimum up and the maximum down. Both MCP search and menu retrieval apply these per-dish limits before choosing results. The upper bound also goes through the cart guardrails. The lower bound is a search preference and never causes automatic spending.
+
+For “filling”, Genie prefers dishes labelled Combo or Large when no other ranking is requested. These are menu labels. The dataset does not measure serving weight or nutrition. Corrections preserve the order of eligible cards using fresh catalogue data. New cart versions invalidate prior choices.
+
 The chat endpoint authenticates each message and accepts a message, optional conversation ID, sequential turn number and an optional strict `use_ai` boolean. The user session comes from the bearer. An in-process HTTP transport connects the official MCP client to the exact same `/mcp` route as external clients. It uses a fixed local origin, never a host provided by the user. Genie reads the authenticated budget and maintains conversation state in PostgreSQL. It uses tools for every catalogue lookup, cart operation and checkout action.
 
 The browser enables Groq planning automatically when the server reports a configured key. A notice under the composer describes data sharing. Direct API clients default to local execution and can explicitly send `use_ai: false`. Sensitive input detection is best effort. Each user message supplies its own language signal. Genie checks generated wording against that language and falls back to local wording on a mismatch. The response carries `language` so read-aloud and numbered buttons can follow it independently of the microphone setting.

@@ -87,7 +87,7 @@ FILTERS = (
     "Apply the signed-in profile and city. q matches names, IDs or cuisine. "
     "Use dish_type for an exact veg, egg or nonveg request. Diet sets permitted foods. "
     "Set dish_only for dish names or IDs. sort_by accepts eta, price or rating. "
-    "Use under for a strict INR limit, max_price for an inclusive limit, "
+    "Use under for a strict INR limit, min_price and max_price for inclusive per-dish INR bounds, "
     "max_eta in minutes and exclude for additional allergens."
 )
 

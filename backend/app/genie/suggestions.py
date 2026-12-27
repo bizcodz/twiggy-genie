@@ -29,6 +29,9 @@ def restore(plan: Intent, saved: dict) -> None:
     plan.swap |= saved["swap"]
     plan.target = plan.target or saved["target"]
     plan.priority = plan.priority or saved.get("priority", "")
+    if plan.min_total is None:
+        plan.min_total = saved.get("min_total")
+    plan.filling |= saved.get("filling", False)
     plan.browse = True
 
 
@@ -47,7 +50,7 @@ def recall(turn: Turn, plan: Intent, cart: dict) -> bool:
             raise Clarify("Which dish or cuisine should I find alternatives for?")
         return False
 
-    new_request = plan.restaurant or plan.swap or re.match(
+    new_request = re.match(
         r"^(?:please )?(?:add|order|get me|give me|i want)\b", plan.text
     )
     if prev.get("question") in {"other_dishes", "diet_conflict", "no_match"} and (
@@ -59,16 +62,21 @@ def recall(turn: Turn, plan: Intent, cart: dict) -> bool:
         plan.restaurant = saved["restaurant"]
         plan.browse = True
         return True
-    if swaps or plan.more or (prev.get("can_swap") and plan.same_place and not plan.query):
+    retry_range = prev.get("question") == "price_range" and plan.delegate
+    if swaps or plan.more or retry_range or (prev.get("can_swap") and plan.same_place and not plan.query):
         if cart["version"] != prev.get("version"):
             raise Clarify("Your cart changed. Which dish should I look for now?")
         restore(plan, saved)
         if prev.get("can_swap"):
             plan.swap = True
-        elif plan.more and plan.text in {"something else", "anything else"} and not prev.get("choices"):
+        elif (plan.more and plan.text in {"something else", "anything else"}
+              and not prev.get("choices") and prev.get("question") != "price_range"):
             plan.query = ""
         return True
-    if new_request or plan.same_place or cart["version"] != prev.get("version"):
+    refining = (plan.min_total is not None or plan.filling or plan.limits.max_total is not None
+                or plan.limits.under is not None or plan.priority == "price")
+    if (plan.restaurant or plan.swap or (new_request and not refining)
+            or plan.same_place or cart["version"] != prev.get("version")):
         return False
     new_cuisine = plan.filters.get("cuisine")
     new_dish = plan.query and plan.query != saved["query"]
@@ -80,6 +88,14 @@ def recall(turn: Turn, plan: Intent, cart: dict) -> bool:
                                   or saved["filters"].get("cuisine") == "Desserts")
     if changing_menu or new_dish or new_type or plan.alternative:
         plan.limits = tighten(Limits.model_validate(saved["limits"]), plan.limits)
+        if new_type and not (new_dish or changing_menu or plan.alternative):
+            if not plan.filters.keys() & {"min_spice", "max_spice"}:
+                for key in ("min_spice", "max_spice"):
+                    if key in saved["filters"]:
+                        plan.filters[key] = saved["filters"][key]
+            if plan.min_total is None:
+                plan.min_total = saved.get("min_total")
+            plan.filling |= saved.get("filling", False)
         plan.browse = True
         return False
     if plan.filters or plan.query or plan.quantity or plan.limits != Limits() or plan.browse:
@@ -95,6 +111,7 @@ def remember(turn: Turn, plan: Intent, limits: Limits, version: int, inferred: t
         "restaurant": plan.restaurant, "quantity": plan.quantity,
         "same_place": plan.same_place, "other": plan.other or plan.same_place, "swap": plan.swap,
         "target": plan.target, "limits": limits.model_dump(), "priority": plan.priority,
+        "min_total": plan.min_total, "filling": plan.filling,
     }
     prev = turn.previous
     same_cart = prev.get("version") == version
@@ -131,7 +148,16 @@ def offer(turn: Turn, plan: Intent, choices: list[dict], quantity: int, limits: 
         choices = sorted(choices, key=lambda d: score(d, plan.priority))
     else:
         choices = sorted(choices, key=lambda d: (family(d) in names, d["dish_id"] in ids))
+    if plan.filling and not plan.priority:
+        choices.sort(key=lambda item: not item["name"].endswith(("(Combo)", "(Large)")))
     available = unique(choices, seen)
+    # Preserve card positions when correcting a preference the results already meet.
+    # Only reuse IDs that still qualify in this fresh menu, never a cached price.
+    correcting = bool(seen and not plan.more and re.search(
+        r"\b(?:i (?:asked|said|meant|wanted)|maine|i told you)\b", plan.text))
+    if correcting:
+        rank = {d["dish_id"]: n for n, d in enumerate(turn.previous.get("choices", []))}
+        available = unique(sorted(choices, key=lambda d: rank.get(d["dish_id"], len(rank))), [])
     if not available and not plan.more and turn.previous.get("choices") and seen:
         # A repeated preference is not a request to paginate past the last page.
         # Reuse eligible results, never a confirmation or an outdated cart.
@@ -197,6 +223,13 @@ def offer(turn: Turn, plan: Intent, choices: list[dict], quantity: int, limits: 
                           "For value, I’d go with {pick} at {price}.")
         prompt = (opener if plan.alternative and "{pick}" not in opener else
                   recommend(options[0], quantity, hindi, opener))
+        if plan.filling and quantity == 1 and not plan.alternative:
+            prompt = meal_advice(options, hindi)
+        if correcting and all(d["veg_type"] == "nonveg" for d in options):
+            first = options[0]
+            prompt = (f"Ye sab non-veg hain. Pehla option {first['name']} hai, ₹{first['price']} mein."
+                      if hindi else f"These are all listed as non-veg. The first is {first['name']} "
+                      f"at ₹{first['price']}, with a spice rating of {first['spice_level']}/5.")
         if cart.get("items") and not separate:
             total = cart["total"] + options[0]["price"] * quantity
             prompt += (f" Isse total ₹{total} hoga." if hindi else f" That would bring your total to ₹{total}.")
@@ -206,6 +239,35 @@ def offer(turn: Turn, plan: Intent, choices: list[dict], quantity: int, limits: 
     lines = " · ".join(f"{i}. {o['name']} (₹{o['price']} {each})" for i, o in enumerate(options, 1))
     return turn.reply("options", f"{prompt} {lines}", options=options, option_prompt=prompt,
                       separate_cart=separate, pick_index=0 if not separate and not old else None, has_more=has_more)
+
+
+def meal_advice(options: list[dict], hindi: bool) -> str:
+    """Explain trade-offs from the returned menu. There is no portion weight in v1."""
+    item = options[0]
+    if hindi:
+        lead = "Pet bhar ke khana hai toh {pick} dekh lo. {price} ka hai, spice level {heat}."
+    else:
+        lead = "For a full meal, I’d go with {pick} at {price}. It’s {heat} for spice."
+    if not item["name"].endswith(("(Combo)", "(Large)")):
+        lead = ("Portion size nahi diya hai. {pick} {price} ka hai." if hindi else
+                "The menu doesn’t list portion sizes. {pick} is {price}.")
+    answer = recommend(item, 1, hindi, lead)
+    if item["eta_minutes"] is not None:
+        answer += (f" Kareeb {item['eta_minutes']} min lagenge." if hindi else
+                   f" Delivery takes about {item['eta_minutes']} minutes.")
+    if len(options) > 1:
+        other = options[1]
+        diff = item["price"] - other["price"]
+        if diff > 0:
+            answer += (f" {other['name']} se ₹{diff} bachenge" if hindi else
+                       f" The {other['name']} saves you ₹{diff}")
+            if item["eta_minutes"] is not None and other["eta_minutes"] is not None:
+                delay = other["eta_minutes"] - item["eta_minutes"]
+                if delay > 0:
+                    answer += (f", par kareeb {delay} min aur lagenge" if hindi else
+                               f" but takes about {delay} minutes longer")
+            answer += "."
+    return answer
 
 
 def with_place(item: dict, place: dict) -> dict:

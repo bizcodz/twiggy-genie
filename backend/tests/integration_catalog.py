@@ -42,6 +42,16 @@ class CatalogueIntegration(TestCase):
             response = self.client.get("/api/restaurants" + path)
             self.assertEqual(response.status_code, 401)
 
+    def test_price_floor_applies_before_selecting_menu_matches(self):
+        self.get(min_price=-1, status=422)
+        exact = dict(q="D0452", min_price=286, max_price=286)
+        hit = self.get(**exact)[0]["best_match"]
+        self.assertEqual(hit["price"], 286)
+        self.assertEqual(self.get("/R019/menu", **exact)["items"], [hit])
+        self.assertEqual(self.get(q="D0452", min_price=287), [])
+        self.user.budget_paise = 28_500
+        self.assertEqual(self.get(**exact), [])
+
     def test_estimated_travel_and_same_name(self):
         menu = self.get("/R019/menu")
         self.assertEqual(menu["eta_basis"], "city_estimate")

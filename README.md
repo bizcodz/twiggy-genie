@@ -4,6 +4,20 @@ Ask Genie for food that fits your diet, budget and delivery window. You can also
 
 [Try the live app](https://twiggy-genie-3aot.onrender.com/) · [Swagger](https://twiggy-genie-3aot.onrender.com/docs) · [MCP endpoint](https://twiggy-genie-3aot.onrender.com/mcp) · [Evaluation results](#official-v1-intent-evaluations)
 
+## Test logins and demo access
+
+Open the [live demo](https://twiggy-genie-3aot.onrender.com/) in a fresh private window. It creates an isolated Bengaluru demo profile with vegetarian food, a peanut exclusion and a ₹500 budget. No shared password is needed. For a non-veg example, change the diet in preferences while the cart is empty and start a new chat.
+
+To test persistent login, choose **Create account**, use a test address and a new password, then sign out and sign back in. That account has a separate cart and order history. For automation, [create a fresh bearer token](#connect-an-mcp-client) with `POST /api/eval/token`.
+
+## Feature status
+
+| Area | What to try |
+| --- | --- |
+| Commerce and MCP | Search the seeded 120 restaurants and 3,000 dishes, edit a cart and preview a simulated order. All eight typed tools use the authenticated `/mcp` endpoint. |
+| Genie | Speak or type a request, refine the shortlist, review the cart and confirm. The app shows the tool trace and streams order updates. “My usual” uses the latest delivered order when available. |
+| Limitations | Groq planning can fall back to local logic. Language coverage varies, and speech input and playback depend on the browser and device. Group carts and weather or time-based recommendations are outside the current demo. |
+
 ## Web ordering and live tracking
 
 The browser UI lives in [frontend](frontend). The commerce API, Genie agent, MCP server and simulator live in [backend](backend). One FastAPI service serves both folders on the same origin. Only the frontend is public as static content. The catalogue comes from PostgreSQL. The Render Blueprint is included. The live service runs on Render in Singapore with Neon PostgreSQL. The free service can take about a minute to start after inactivity.
@@ -229,6 +243,12 @@ The updated default planner passed 35/40 official cases (87.5%), with zero detec
 
 The local run passed 35/40 with 0 detected violations, 3.625 MCP calls per case, 199.23 ms mean latency, 398.89 ms P95 and US$0 external model cost. The five misses were unchanged. An independent 17-turn regression replays language switches, ambiguous dictation, a diet conflict and an unavailable side dish. It exercises the web planning path with two simulated provider attempts and checks that no order is placed. These results measure local behaviour only.
 
+### Phase 12 check
+
+The [40-case local run](backend/evals/results/phase12.json) passed 35/40 with zero detected violations. It averaged 3.625 MCP calls per case, 142.66 ms mean chat latency and 275.10 ms P95. External model cost was US$0. The same five cases missed their targets. The older hosted measurement above remains the last live evaluation.
+
+An additional regression covers a conversation outside those 40 prompts. Start with an empty Bengaluru demo cart, non-veg preferences, a peanut exclusion and a ₹500 budget. Ask “How are you?”, then “I need something spicy in non veg” and “Something around 200 to 250 and filling”. The small talk uses no food tools. The two combinations in this catalogue cost ₹228 and ₹204 and both score 4/5 for spice. Repeating “I asked in non veg” keeps the card order. Selecting the first option prepares a preview and only an explicit confirmation places it. A separate check adds a 30-minute limit and verifies that Genie asks for a change when neither dish qualifies.
+
 ### Reproduce the evaluations
 
 From `backend`, use Python 3.13, a dedicated migrated and seeded PostgreSQL database, and the original dataset directory. The reports contain case and dish IDs, trace labels, checks and timings. They omit authorization headers, confirmation IDs and session credentials.
@@ -286,3 +306,5 @@ The Phase 6 review used MCP Inspector CLI 2.21.0 against Uvicorn over HTTP with 
 27 December 2026 · Codex updated the opt-in conversational planner, shortlist comparisons, previous-delivery lookup, common Hinglish phrases, speech controls and regression tests. Checks used isolated PostgreSQL, controlled model output and Chromium with simulated speech events. No external model was called for this phase’s local checks.
 
 27 December 2026 · Codex replayed the reported dialogue, added exact dish labels to search and menus, and updated per-turn language selection, model routing and automatic web AI. The review used isolated PostgreSQL, simulated Groq and speech responses, and desktop and mobile Chromium.
+
+27 December 2026 · Codex audited the submission, replayed a reported conversation, implemented social replies and budget ranges, and added regression tests. The local checks used isolated PostgreSQL and no external model calls. The live smoke test used disposable evaluation profiles to check MCP authentication, tool discovery, catalogue results and rejection of an order without a confirmation.

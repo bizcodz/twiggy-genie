@@ -101,3 +101,23 @@ class GenieLanguageTests(TestCase):
         self.assertEqual(parse("Sabse sasta kaunsa hai?").priority, "price")
         self.assertTrue(parse("Need two rava Akma").speech_repair)
         self.assertEqual(parse("non-wedge").filters["dish_type"], "nonveg")
+
+    def test_budget_band_in_both_languages(self):
+        for message in ("around 200 to 250", "₹200–₹250", "between ₹200 and 250",
+                        "200 se 250 tak", "from Rs. 200 to Rs. 250"):
+            with self.subTest(message=message):
+                plan = parse(message)
+                self.assertEqual((plan.min_total, plan.limits.max_total), (200, 250))
+                self.assertTrue(plan.browse)
+                self.assertIsNone(plan.quantity)
+        self.assertTrue(parse("pet bhar ke kuch dikhao").filling)
+        self.assertEqual(parse("200 to 250 up to ₹240").limits.max_total, 240)
+
+    def test_bands_are_not_quantities(self):
+        plan = parse("something filling ₹200–250 in 20–30 minutes")
+        self.assertEqual((plan.min_total, plan.limits.max_total, plan.limits.max_eta), (200, 250, 30))
+        self.assertIsNone(plan.quantity)
+        self.assertTrue(plan.filling)
+        for message in ("₹250–200", "2 to 3 plates", "200 to 99999999", "in 30–20 minutes"):
+            with self.subTest(message=message), self.assertRaises(Clarify):
+                parse(message)

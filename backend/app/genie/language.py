@@ -108,11 +108,14 @@ class Intent:
     opener: str = ""
     delegate: bool = False
     speech_repair: bool = False
+    min_total: int | None = None
+    filling: bool = False
 
 
 def normalize(message: str) -> str:
     text = unicodedata.normalize("NFKC", message).casefold().replace("’", "'")
     text = re.sub(r"(?<=\d),(?=\d{3}\b)", "", text)
+    text = re.sub(r"(?<=\d)\s*[-–—]\s*(?=(?:₹\s*)?\d)", " to ", text)
     text = re.sub(r"\b(biryani|dosa|idli|brownie|paratha|roll|salad|dessert)s\b", r"\1", text)
     text = re.sub(r"\b(?:biriyani|biryanni)\b", "biryani", text)
     text = re.sub(r"\b(?:non[- ]?(?:wedge|vej|vegetarian|veg))\b", "non veg", text)
@@ -160,6 +163,26 @@ def exclusions(text: str) -> list[str]:
     return sorted(blocked)
 
 
+PRICE_RANGE = re.compile(
+    r"(?<!\w)(?:from\s+)?(?P<between>between\s+)?(?:rs\.?|inr)?\s*"
+    r"₹?\s*(?P<low>\d+)\s*(?(between)and|(?:to|se))\s*(?:within\s+)?"
+    r"(?:₹|rs\.?|inr)?\s*(?P<high>\d+)\b(?:\s*(?:rupees?|rs|inr)\b)?"
+)
+
+
+def extract_range(text: str) -> tuple[str, int | None, int | None]:
+    match = PRICE_RANGE.search(text)
+    if not match:
+        return text, None, None
+    low, high = int(match["low"]), int(match["high"])
+    if (re.match(r"\s*(?:portions?|plates?|servings?|people|persons?)\b", text[match.end():])
+            or high <= 12 and not re.search(r"₹|budget|rupees?|\brs\b|\binr\b", text)):
+        raise Clarify("Is that a price range or a number of portions?")
+    if not 0 <= low <= high <= 21_474_836:
+        raise Clarify("What price range should I use, from lowest to highest?")
+    return (text[:match.start()] + " " + text[match.end():]).strip(), low, high
+
+
 def parse(message: str) -> Intent:
     text = normalize(message)
     plan = Intent(text)
@@ -186,7 +209,7 @@ def parse(message: str) -> Intent:
         raise Clarify("I’ve paused checkout. What would you like to change?")
     if re.search(r"\b(?:vegan|kosher|halal|sugar free|keto)\b", text):
         raise Clarify("I can’t verify that requirement from this menu. Which other filters should I use?")
-    if re.search(r"(?:^|\s)-\d|\d+\.\d+", message):
+    if re.search(r"(?:^|\s)-\d|\d+\.\d+", re.sub(r"(?<=\d)\s*-\s*(?=₹?\d)", " to ", message)):
         raise Clarify("Can you use positive whole numbers for quantities, rupees and minutes?")
 
     diet = None
@@ -207,22 +230,35 @@ def parse(message: str) -> Intent:
         plan.browse = True
 
     excluded = exclusions(text)
+    # For a delivery window, use the latest acceptable ETA and remove both
+    # endpoints before quantity and price parsing.
+    window = re.search(
+        r"\b(?P<between>between )?(?P<low>\d{1,4}) (?(between)and|(?:to|se)) "
+        r"(?P<high>\d{1,4})\s*(?:min(?:ute)?s?|mins?|minut)\b", text,
+    )
+    if window:
+        if int(window["low"]) > int(window["high"]):
+            raise Clarify("How many minutes can you wait for delivery?")
+        text = text[:window.start()] + window["high"] + " minutes" + text[window.end():]
     time = re.search(r"\b(\d{1,4})\s*(?:min(?:ute)?s?|mins?|minut)\b", text)
     eta = int(time[1]) if time else 30 if "half an hour" in text else None
     if time and eta is not None and re.search(r"\b(?:under|less than)\s*$", text[:time.start()]):
         eta -= 1
     if eta is not None and eta < 1:
         raise Clarify("How many minutes can you wait for delivery?")
-    clean = text.replace(time[0], " ") if time else text
+    clean, plan.min_total, upper = extract_range(text.replace(time[0], " ") if time else text)
+    plan.filling = bool(re.search(r"\b(?:filling|hearty|substantial|pet bhar\w*|full meal)\b", text))
+    plan.browse |= plan.filling or upper is not None
     money = re.search(r"\b(under|below|less than|within|up to|at most|no more than|budget(?: of)?|max)\s*(?:₹|rs\.?|inr)?\s*(\d+)\b", clean)
     if not money:
         money = re.search(r"()(?:(?:₹|rs\.?|inr)\s*(\d+)\b|\b(\d+)\s*(?:rupees?|rs|inr)\b)", clean)
-    caps = {}
+    caps = {"max_total": upper} if upper is not None else {}
     if money:
         cap = int(money[2] or money[3])
         if cap > 21_474_836:
             raise Clarify("What whole-rupee budget should I use?")
-        caps["under" if money[1] in {"under", "below", "less than"} else "max_total"] = cap
+        key = "under" if money[1] in {"under", "below", "less than"} else "max_total"
+        caps[key] = min(cap, caps.get(key, cap))
         clean = clean.replace(money[0], " ")
     plan.limits = Limits.model_validate(dict(diet=diet, exclude=excluded, max_eta=eta, **caps))
     plan.browse |= bool(re.search(r"\b(?:show|suggest|list|find|options?|recommend|browse|menu|what|which|can you suggest)\b", text))
@@ -308,6 +344,7 @@ def parse(message: str) -> Intent:
         if named and named[1] not in NUMBERS + [
             "any", "another", "other", "different", "food", "something", "breakfast", "lunch", "dinner", "meal", "anything",
             "non", "light", "whatever", "snack", "the", "it", "me", "some", "portions", "no", "without",
+            "filling", "hearty", "substantial",
         ] and not MODEL.predict(named[1]) and not cuisines:
             plan.query = named[1]
     return plan
