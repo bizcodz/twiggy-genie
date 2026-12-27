@@ -129,8 +129,8 @@ The evaluator returns 0 for a perfect run, 1 for missed tasks and 2 for a detect
 
 | Date (IST) | Assistance |
 | --- | --- |
-| 23–25 Dec 2026 | ChatGPT and Codex assisted with design, data exploration, database models, authentication, catalogue search and tests. |
-| 26 Dec | Codex implemented and tested the cart, checkout, simulator, MCP tools, Genie chat and browser interface. |
-| 27 Dec | Codex helped deploy, evaluate, debug conversation failures and improve language, voice, search limits and documentation. |
+| 23–25 Dec 2026 | ChatGPT and Codex assisted with database models, catalogue search and tests. |
+| 26 Dec | Codex implemented and tested the MCP tools, Genie chat and browser interface. |
+| 27 Dec | Codex helped evaluate, debug conversation failures and improve language, voice, search limits and documentation. |
 
 [Detailed AI usage log](docs/guide.md#ai-usage-log) · [Asset credits](frontend/assets/NOTICE.txt)
