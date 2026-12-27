@@ -52,6 +52,44 @@ class PlannerTests(IsolatedAsyncioTestCase):
         self.assertEqual(plan.filters, {"min_spice": 4})
         self.assertEqual(plan.limits.under, 300)
 
+    async def test_food_plan_wire_schema_and_missing_fields(self):
+        def handler(request):
+            schema = json.loads(request.content)["response_format"]["json_schema"]["schema"]
+            self.assertNotIn("anyOf", json.dumps(schema))
+            for key in ("cuisine", "dish", "spice", "diet"):
+                allowed = schema["properties"][key]["enum"]
+                self.assertNotIn("", allowed)
+                self.assertIn("unspecified", allowed)
+            return self.reply(diet="unspecified", cuisine="unspecified", spice="unspecified")
+
+        plan = await self.predict(handler)
+        self.assertIsNotNone(plan)
+        self.assertEqual((plan.dish, plan.cuisine, plan.spice, plan.diet), ("masala dosa", "", "", None))
+        with self.assertRaises(ValueError):
+            llm.decode_food_plan('{"diet": "unspecified"}')
+        with self.assertRaises(ValueError):
+            llm.decode_food_plan(json.dumps({**self.prediction, "diet": "unknown"}))
+
+    async def test_bad_request_logs_only_known_category_without_retry(self):
+        calls = []
+
+        def handler(request):
+            calls.append(request)
+            return httpx.Response(400, json={"error": {
+                "code": "json_validate_failed" if len(calls) == 1 else "PRIVATE",
+                "message": "PRIVATE", "failed_generation": "PRIVATE",
+            }})
+
+        for count, category in enumerate(("json_validate_failed", "other"), 1):
+            with self.assertLogs(llm.LOG, "INFO") as logs:
+                self.assertIsNone(await self.predict(handler))
+            self.assertEqual(len(calls), count)
+            record = " ".join(logs.output)
+            self.assertIn(f"http=400 schema=food_plan category={category}", record)
+            self.assertNotIn("PRIVATE", record)
+            self.assertNotIn("crepe", record)
+        self.assertEqual(llm.bad_request_category(httpx.Response(400, text="PRIVATE")), "unknown")
+
     async def test_invalid_output_and_downstream_failures(self):
         def timed_out(request):
             raise httpx.ReadTimeout("timeout")

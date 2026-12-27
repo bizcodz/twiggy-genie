@@ -63,6 +63,27 @@ def recommend(item: dict, quantity: int, hindi: bool, opener: str = "") -> str:
     return f"{lead} {place} has it for {price}, about {eta} minutes away."
 
 
+def value_comparison(options: list[dict], pick: int, quantity: int, hindi: bool, lead: str) -> str:
+    """Explain the actual price of faster delivery using just the visible options."""
+    item = options[pick]
+    fastest = min(options, key=lambda d: score(d, "speed"))
+    if item["eta_minutes"] is None or fastest["eta_minutes"] is None:
+        return ""
+    saving = (fastest["price"] - item["price"]) * quantity
+    wait = item["eta_minutes"] - fastest["eta_minutes"]
+    if saving <= 0 or wait <= 0:
+        return ""
+    price = f"₹{item['price'] * quantity:,}"
+    if hindi:
+        intro = "" if price in lead else f"{price} mein "
+        return (f"{intro}{fastest['name']} ke muqable ₹{saving:,} bachenge aur "
+                f"kareeb {wait} min aur lagenge.")
+    unit = "minute" if wait == 1 else "minutes"
+    intro = "You" if price in lead else f"At {price}, you"
+    return (f"{intro} save ₹{saving:,} compared with {fastest['name']} "
+            f"for about {wait} extra {unit}.")
+
+
 def comparison(text: str) -> bool:
     return bool(re.search(
         r"^(?:why|compare|tell me (?:more )?about|how (?:spicy|hot|much|long)|which (?:one|of)|"

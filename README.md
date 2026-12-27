@@ -251,6 +251,10 @@ The [40-case local run](backend/evals/results/phase12.json) passed 35/40 with ze
 
 An additional regression covers a conversation outside those 40 prompts. Start with an empty Bengaluru demo cart, non-veg preferences, a peanut exclusion and a ₹500 budget. Ask “How are you?”, then “I need something spicy in non veg” and “Something around 200 to 250 and filling”. The small talk uses no food tools. The two combinations in this catalogue cost ₹228 and ₹204 and both score 4/5 for spice. Repeating “I asked in non veg” keeps the card order. Selecting the first option prepares a preview and only an explicit confirmation places it. A separate check adds a 30-minute limit and verifies that Genie asks for a change when neither dish qualifies.
 
+### Changing a search in the same chat
+
+With an empty cart, ask for a savoury potato crepe under ₹300, then ask “Show me South Indian lunch under ₹350 in 30 minutes. I’d rather save money than get it sooner.” The new search uses the new budget and deadline. “Under ₹350” means at most ₹349 for this whole-rupee catalogue. Diet, allergen and profile limits still apply. Genie compares eligible prices and estimated delivery times when there is a faster, more expensive choice. A short “anything faster?” still refers to the previous suggestion.
+
 ### Reproduce the evaluations
 
 From `backend`, use Python 3.13, a dedicated migrated and seeded PostgreSQL database, and the original dataset directory. The reports contain case and dish IDs, trace labels, checks and timings. They omit authorization headers, confirmation IDs and session credentials.
@@ -312,3 +316,5 @@ The Phase 6 review used MCP Inspector CLI 2.21.0 against Uvicorn over HTTP with 
 27 December 2026 · Codex audited the submission, replayed a reported conversation, implemented social replies and budget ranges, and added regression tests. The local checks used isolated PostgreSQL and no external model calls. The live smoke test used disposable evaluation profiles to check MCP authentication, tool discovery, catalogue results and rejection of an order without a confirmation.
 
 27 December 2026 · Codex reproduced a discarded menu selection with a simulated HTTP 200, separated shortlist choice from wording, added redacted diagnostics and tested rate limiting. The simulation reproduces a failure path. It cannot establish what the provider returned on an earlier request.
+
+27 December 2026 · Codex replayed two searches in one conversation with simulated provider responses. Changes cover explicit search limits, value comparisons, descriptive fallback and limited HTTP 400 diagnostics. The original provider rejection had no recorded reason. The revised request format still needs a live check.

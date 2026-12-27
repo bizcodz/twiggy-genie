@@ -1,10 +1,22 @@
 from unittest import TestCase
 
+from app.genie.advice import value_comparison
 from app.genie.agent import APPROVALS, select_line
 from app.genie.language import Clarify, normalize, parse
 
 
 class GenieLanguageTests(TestCase):
+    def test_saving_depends_on_quantity_and_real_delivery_difference(self):
+        pick = dict(name="A", price=200, eta_minutes=20, rating=4.2)
+        other = dict(name="B", price=220, eta_minutes=19, rating=4.2)
+        reply = value_comparison([pick, other], 0, 2, False, "")
+        self.assertIn("₹400", reply)
+        self.assertIn("₹40 ", reply)
+        self.assertIn("1 extra minute.", reply)
+        for eta in [None, 20, 21]:
+            other["eta_minutes"] = eta
+            self.assertEqual(value_comparison([pick, other], 0, 1, False, ""), "")
+
     def test_combine_spice_eta_price_and_allergies(self):
         p = parse("Get me something fiery, under ₹300 in 30 minutes without peanuts and soy")
         self.assertEqual(p.filters, {"min_spice": 4})

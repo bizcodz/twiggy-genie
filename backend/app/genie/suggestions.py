@@ -13,6 +13,32 @@ def family(item: dict) -> str:
     return item["name"].split(" (")[0].casefold()
 
 
+def new_search(turn: Turn, plan: Intent, cart: dict) -> bool:
+    """A new, explicitly bounded browse can replace the previous search's numbers."""
+    if (cart["items"] or plan.same_place or plan.more or plan.swap or plan.other or plan.target
+            or not (plan.filters.get("cuisine") or plan.query)
+            or not re.match(r"^(?:please )?(?:show|find|suggest|recommend|list)\b", plan.text)):
+        return False
+    prev = turn.previous
+    if not prev.get("search") or prev.get("version") != cart["version"]:
+        return False
+    changes = {}
+    if plan.limits.under is not None or plan.limits.max_total is not None:
+        changes.update(under=None, max_total=None)
+    if plan.limits.max_eta is not None:
+        changes.update(max_eta=None)
+    if not changes:
+        return False
+    saved = prev["search"]
+    prior = Limits.model_validate(saved["limits"]).model_copy(update=changes)
+    plan.limits = tighten(prior, plan.limits)
+    if "under" not in changes:
+        plan.min_total = saved.get("min_total")
+    if saved["filters"].get("dish_type") == "nonveg" and plan.limits.diet == "nonveg":
+        plan.filters.setdefault("dish_type", "nonveg")
+    return True
+
+
 def restore(plan: Intent, saved: dict) -> None:
     if plan.filters.keys() & {"min_spice", "max_spice"}:
         keep = {k: v for k, v in saved["filters"].items() if k not in {"min_spice", "max_spice"}}
@@ -151,6 +177,16 @@ def offer(turn: Turn, plan: Intent, choices: list[dict], quantity: int, limits: 
     if plan.filling and not plan.priority:
         choices.sort(key=lambda item: not item["name"].endswith(("(Combo)", "(Large)")))
     available = unique(choices, seen)
+    if plan.value_first and available:
+        # Grouping by name can hide a quicker but pricier size of the same dish.
+        # Include that real alternative when the user asks about paying for speed.
+        best = available[0]
+        quicker = min((d for d in choices if family(d) not in seen),
+                      key=lambda d: score(d, "speed"))
+        if (best["eta_minutes"] is not None and quicker["eta_minutes"] is not None
+                and quicker["eta_minutes"] < best["eta_minutes"]
+                and quicker["price"] > best["price"]):
+            available = [best, quicker, *unique(available[1:], [family(quicker)])]
     # Preserve card positions when correcting a preference the results already meet.
     # Only reuse IDs that still qualify in this fresh menu, never a cached price.
     correcting = bool(seen and not plan.more and re.search(

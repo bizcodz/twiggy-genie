@@ -4,14 +4,14 @@ import re
 from uuid import UUID
 
 from ..cart_rules import Limits, tighten
-from .advice import comparison, ranked_reply, recommend
+from .advice import comparison, ranked_reply, recommend, value_comparison
 from .client import ToolFailure, Tools
 from .dialogue import DIETS, MEAT, conflict, keep_browse, reference
 from .hinglish import HINDI_ERRORS, hinglish, localized_question
-from .language import Clarify, Intent, normalize, parse
+from .language import Clarify, Intent, description_hint, normalize, parse
 from .llm import LOG, food_context, interpret, opening, planning_mode, refine
 from .state import Reply, Turn, wants_usual
-from .suggestions import city_options, family, offer, recall, remember, restore, with_place
+from .suggestions import city_options, family, new_search, offer, recall, remember, restore, with_place
 
 
 APPROVALS = {"yes", "yes please", "yes, please", "yes confirm", "yes place it", "haan", "haaan"}
@@ -479,12 +479,14 @@ async def follow_up(turn: Turn, tools: Tools, message: str, plan: Intent, use_ai
         reply = ranked_reply(turn, plan, focus)
         reply.selection_only = bool(focus and not plan.opener)
         return reply
-    if choices and not plan.quantity and re.search(r"\b(?:cheaper|kuch cheap)\b", text):
+    if (choices and not plan.quantity and plan.limits.under is None and plan.limits.max_total is None
+            and re.search(r"\b(?:cheaper|kuch cheap)\b", text)):
         plan.priority = "price"
         plan.browse = True
         ceiling = choices[pick]["price"] * turn.previous["quantity"]
         plan.limits = tighten(plan.limits, Limits(under=ceiling))
-    if choices and not plan.quantity and re.search(r"\b(?:quicker|sooner|faster)\b", text):
+    if (choices and not plan.quantity and plan.limits.max_eta is None and not plan.value_first
+            and re.search(r"\b(?:quicker|sooner|faster)\b", text)):
         eta = choices[pick]["eta_minutes"]
         if eta and eta > 1:
             plan.limits = tighten(plan.limits, Limits(max_eta=eta - 1))
@@ -546,11 +548,12 @@ async def search(turn: Turn, tools: Tools, message: str, plan: Intent, use_ai: b
     if choices and cart["version"] != turn.previous.get("version"):
         raise Clarify("Your cart changed. Shall I look again?")
     new_filters = bool(plan.query or plan.filters or plan.quantity or plan.limits != Limits())
-    continuation = recall(turn, plan, cart)
+    fresh = new_search(turn, plan, cart)
+    continuation = False if fresh else recall(turn, plan, cart)
     if not plan.swap and (hindi or re.search(
             r"\b(?:craving|would like|tell me|hungry|recommendation|feel like)\b|[?]$", text)):
         plan.browse = True
-    if choices:
+    if choices and not fresh:
         plan.limits = tighten(Limits.model_validate(turn.previous["limits"]), plan.limits)
     if (plan.filters and not plan.swap and not plan.query
             and not re.search(r"\b(?:order|add|get me|give me)\b", text)):
@@ -566,10 +569,15 @@ async def search(turn: Turn, tools: Tools, message: str, plan: Intent, use_ai: b
     if mode == "interpret":
         tools.emit("planning", {})
         plan.browse = True
-        context = food_context(turn.previous) if turn.previous.get("version") == cart["version"] else {}
+        context = food_context(turn.previous) if not fresh and turn.previous.get("version") == cart["version"] else {}
         proposal = await interpret(message, context) if context else await interpret(message)
         if proposal is None:
             turn.planner = "fallback"
+            if not plan.query and not plan.restaurant:
+                plan.query = description_hint(text)
+                if plan.query:
+                    plan.opener = ("Shayad aap {pick} ki baat kar rahe ho." if hindi else
+                                   "That sounds like {pick}.")
         elif proposal.intent != "local":
             turn.planner = "groq"
             if (proposal.intent == "compare" and choices and context and not new_filters
@@ -633,6 +641,13 @@ async def search(turn: Turn, tools: Tools, message: str, plan: Intent, use_ai: b
             else:
                 LOG.info("genie_planner rejected=%s", "slot" if not in_bounds else "no_usable_advice")
                 result.planner = turn.planner = "fallback"
+    if plan.value_first and result.options and result.pick_index is not None and not result.separate_cart:
+        extra = value_comparison(result.options, result.pick_index, turn.context["quantity"],
+                                 bool(hindi), result.option_prompt)
+        if extra:
+            suffix = result.message.removeprefix(result.option_prompt)
+            result.option_prompt += " " + extra
+            result.message = result.option_prompt + suffix
     return result
 
 

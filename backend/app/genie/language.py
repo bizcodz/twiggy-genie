@@ -110,6 +110,7 @@ class Intent:
     speech_repair: bool = False
     min_total: int | None = None
     filling: bool = False
+    value_first: bool = False
 
 
 def normalize(message: str) -> str:
@@ -183,6 +184,15 @@ def extract_range(text: str) -> tuple[str, int | None, int | None]:
     return (text[:match.start()] + " " + text[match.end():]).strip(), low, high
 
 
+def description_hint(text: str) -> str:
+    """Narrow a local search by dish family without asserting ingredients."""
+    if re.search(r"\bcr[eê]pes?\b", text) and re.search(r"\b(?:savou?ry|rice|potato(?:es)?|aloo)\b", text):
+        return "masala dosa" if re.search(r"\b(?:potato(?:es)?|aloo)\b", text) else "dosa"
+    if re.search(r"\bsteamed (?:rice |rice and lentil )cakes?\b", text):
+        return "idli"
+    return ""
+
+
 def parse(message: str) -> Intent:
     text = normalize(message)
     plan = Intent(text)
@@ -198,6 +208,14 @@ def parse(message: str) -> Intent:
         if re.search(rf"\b(?:{pattern})\b", text):
             plan.priority = key
             break
+    # "Save money rather than pay for faster delivery" expresses a ranking,
+    # not a request to beat the previous card's ETA.
+    plan.value_first = bool(re.search(
+        r"\b(?:rather save (?:money|cash)|prefer (?:saving money|a lower price)|"
+        r"price over speed|save money (?:over|instead|even if)|paise bachana)\b", text,
+    ))
+    if plan.value_first:
+        plan.priority = "price"
     if re.search(r"\b(?:calories|macros|protein grams|cross contact|cross contamination)\b", text):
         raise Clarify("The catalogue lists allergens and dietary labels, but can’t verify that detail. "
                       "Which listed filter would you like to use?")

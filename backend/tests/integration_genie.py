@@ -767,6 +767,53 @@ class GenieIntegration(TestCase):
             provider.assert_awaited_once()
             self.assertEqual(self.orders(), self.count)
 
+    def test_explicit_lunch_request_after_descriptive_fallback(self):
+        from app.genie.llm import FoodPlan
+
+        self.headers = self.account(budget=500)
+        advice = FoodPlan(intent="recommend", focus=1, dish="", cuisine="", spice="", diet=None,
+                          exclude=[], under_rupees=0, max_rupees=0, minutes=0,
+                          opening="For a budget-friendly lunch, I'd go with {pick}. It's about {eta} away.")
+        with patch("app.genie.agent.interpret", side_effect=[None, advice]) as provider:
+            first = self.say("I'm craving something thin and crispy, like a savoury crepe with "
+                             "spiced potatoes inside. What could I get for under ₹300?", "options", use_ai=True)
+            self.assertEqual(first["planner"], "fallback")
+            self.assertTrue(first["options"])
+            for dish in first["options"]:
+                self.assertIn("masala dosa", dish["name"].lower())
+                self.assertLess(dish["price"], 300)
+            second = self.say("Show me South Indian lunch options under ₹350 that can reach me in "
+                              "30 minutes. I'd rather save money than pay extra just to get it a couple "
+                              "of minutes sooner. What would you pick and why?", "options", use_ai=True)
+            self.assertEqual(provider.await_count, 2)
+            self.assertTrue(provider.await_args.kwargs["shortlist"])
+            self.assertEqual(second["planner"], "groq")
+            pick = second["options"][second["pick_index"]]
+            self.assertEqual((pick["price"], pick["eta_minutes"]), (272, 19))
+            self.assertIn((341, 17), [(d["price"], d["eta_minutes"]) for d in second["options"]])
+            self.assertIn("₹69", second["option_prompt"])
+            self.assertIn("₹272", second["option_prompt"])
+            self.assertIn("2 extra minutes", second["option_prompt"])
+            self.assertFalse(second["cart"]["items"])
+            cart = self.say("add it", "preview", use_ai=True)["cart"]
+            self.assertEqual(cart["items"][0]["dish_id"], pick["dish_id"])
+            self.assertEqual((cart["limits"]["under"], cart["limits"]["max_eta"]), (350, 30))
+            self.assertEqual(self.orders(), self.count)
+
+    def test_new_budget_keeps_exclusions_deadline_and_profile(self):
+        self.headers = self.account(budget=300)
+        self.say("Show me dosa under ₹300 without soy in 25 minutes", "options")
+        result = self.say("Show me South Indian lunch under ₹450", "options")
+        for dish in result["options"]:
+            self.assertLessEqual(dish["price"], 300)
+            self.assertLessEqual(dish["eta_minutes"], 25)
+            self.assertEqual(dish["veg_type"], "veg")
+            self.assertFalse({"peanut", "soy"}.intersection(dish["allergens"]))
+        limits = self.say("the first one", "preview")["cart"]["limits"]
+        self.assertEqual(limits["under"], 450)
+        self.assertEqual(limits["max_eta"], 25)
+        self.assertIn("soy", limits["exclude"])
+
     def test_no_valid_ai_contribution_is_still_fallback(self):
         from app.genie.llm import FoodPlan
 
