@@ -543,3 +543,127 @@ class GenieIntegration(TestCase):
             self.assertEqual(self.orders(), self.count)
             r = self.say("add it", "preview")
             self.assertEqual(r["preview"]["items"][0]["dish_id"], why["options"][why["pick_index"]]["dish_id"])
+
+    def test_spoken_food_and_language_switches_with_provider_unavailable(self):
+        self.headers = self.account(budget=500)
+        with patch("app.genie.agent.interpret", return_value=None) as provider:
+            def ask(text, status, language):
+                reply = self.say(text, status, use_ai=True)
+                self.assertEqual(reply["language"], language)
+                return reply
+
+            spicy = ask("thoda spicy", "options", "hinglish")
+            self.assertTrue(all(d["spice_level"] >= 4 for d in spicy["options"]))
+            self.assertIn("hai", spicy["option_prompt"])
+            choice = ask("kuch order karo", "options", "hinglish")
+            self.assertEqual(choice["options"], spicy["options"])
+            self.assertFalse(choice["cart"]["items"])
+            sweet = ask("meh tho kuch mita kaunga", "options", "hinglish")
+            self.assertTrue(sweet["options"])
+            for d in sweet["options"]:
+                self.assertRegex(d["name"], "Gulab Jamun|Rasmalai|Fruit Custard|Brownie")
+            one = ask("I need one", "options", "en")
+            self.assertEqual(one["options"], sweet["options"])
+            self.assertIn("One portion", one["message"])
+            self.assertFalse(one["trace"])
+            upma = ask("I need one rava Akma", "options", "en")
+            self.assertIn("Rava Upma", upma["message"])
+            self.assertTrue(all("Upma" in d["name"] for d in upma["options"]))
+            uncertain = ask("Need one above mark", "clarify", "en")
+            self.assertIn("Rava Upma", uncertain["message"])
+            self.assertFalse(uncertain["trace"])
+            pair = ask("Paneer or chicken", "options", "en")
+            self.assertTrue(all("Paneer" in d["name"] for d in pair["options"]))
+            for text in ("Non-Wedge", "non veg"):
+                conflict = ask(text, "clarify", "en")
+                self.assertIn("vegetarian", conflict["message"])
+                self.assertFalse(conflict["options"])
+            recap = ask("what did i ask?", "chat", "en")
+            self.assertIn("non-veg", recap["message"])
+            self.assertFalse(recap["trace"])
+            complaint = ask("i asked for non veg youre showing veg options?", "clarify", "en")
+            self.assertIn("non-veg", complaint["message"])
+            self.assertFalse(complaint["options"])
+            ask("thoda chicken", "clarify", "hinglish")
+            ask("thoda mita kuch chaye", "options", "hinglish")
+            desserts = ask("meeta", "options", "hinglish")
+            picked = ask("The first one", "preview", "en")
+            self.assertIn("Reply yes", picked["message"])
+            self.assertEqual(picked["preview"]["items"][0]["dish_id"], desserts["options"][0]["dish_id"])
+            other = ask("kuch spicy bhi", "clarify", "hinglish")
+            self.assertIn("nahi", other["message"])
+            fits = ask("anything", "options", "en")
+            self.assertIn("same restaurant", fits["option_prompt"])
+            self.assertEqual(fits["cart"]["items"], picked["cart"]["items"])
+            for d in fits["options"]:
+                self.assertEqual(d["restaurant_id"], picked["cart"]["restaurant_id"])
+                self.assertLessEqual(d["price"] + picked["cart"]["total"], 500)
+                self.assertNotIn("peanut", d["allergens"])
+            self.assertLessEqual(provider.await_count, 2)
+            self.assertEqual(self.orders(), self.count)
+
+    def test_nonveg_is_an_exact_request_and_survives_refinements(self):
+        self.headers = self.account(diet="nonveg", budget=500)
+        with patch("app.genie.agent.interpret", return_value=None):
+            both = self.say("Paneer or chicken", "options", use_ai=True)
+            self.assertEqual({o["veg_type"] for o in both["options"]}, {"veg", "nonveg"})
+            for text in ("non-wedge", "nonveg", "i asked for non veg youre showing veg options?", "mild"):
+                r = self.say(text, "options", use_ai=True)
+                self.assertTrue(r["options"])
+                self.assertTrue(all(d["veg_type"] == "nonveg" for d in r["options"]))
+                self.assertTrue(all("peanut" not in d["allergens"] for d in r["options"]))
+            self.assertIn("non-veg", self.say("what did I ask?", "chat")["message"])
+            self.assertEqual(self.orders(), self.count)
+
+    def test_followup_after_preview_does_not_reapprove_cart(self):
+        self.say("order D0452", "preview")
+        self.assertIn("Fried Rice", self.say("what did i ask", "chat")["message"])
+        self.say("yes", "clarify")
+        self.assertEqual(self.orders(), self.count)
+
+    def test_actual_shortlist_precedes_model_wording_and_focus(self):
+        from app.genie.llm import FoodPlan
+
+        advice = FoodPlan(intent="compare", dish="", cuisine="", spice="", diet=None, exclude=[],
+                          under_rupees=0, max_rupees=0, minutes=0, focus=2,
+                          opening="For a late lunch, try {pick} at {price} from {place}.")
+        with patch("app.genie.agent.interpret", return_value=advice) as provider:
+            reply = self.say("Suggest some spicy food under 450 for a late lunch", "options", use_ai=True)
+            provider.assert_awaited_once()
+            _, context = provider.await_args.args
+            second = reply["options"][1]
+            self.assertEqual(context["2"]["rs"], second["price"])
+            self.assertNotIn("restaurant_name", str(context))
+            self.assertIn(second["restaurant_name"], reply["option_prompt"])
+            self.assertIn(second["name"], reply["option_prompt"])
+            self.assertIn(reply["option_prompt"], reply["message"])
+            self.assertEqual(reply["pick_index"], 1)
+            self.assertEqual(self.say("add it", "preview", use_ai=True)["preview"]["items"][0]["dish_id"],
+                             second["dish_id"])
+            provider.assert_awaited_once()
+            self.assertEqual(self.orders(), self.count)
+
+    def test_wrong_language_and_invented_time_are_discarded(self):
+        from app.genie.llm import FoodPlan
+
+        plan = FoodPlan(intent="recommend", dish="", cuisine="", spice="", diet=None, exclude=[],
+                        under_rupees=0, max_rupees=0, minutes=30, opening="Jaldi hai toh {pick} lo.")
+        with patch("app.genie.agent.interpret", return_value=plan) as provider:
+            reply = self.say("I am in the mood for something South Indian tonight", "options", use_ai=True)
+            self.assertNotIn("Jaldi", reply["message"])
+            self.assertEqual(reply["language"], "en")
+            picked = self.say("pehla wala", "preview", use_ai=True)
+            self.assertIn("haan", picked["message"])
+            self.assertIsNone(picked["cart"]["limits"]["max_eta"])
+            provider.assert_awaited_once()
+
+    def test_hinglish_double_confirmation_is_local_and_needs_two_yes_turns(self):
+        with patch("app.genie.agent.interpret") as planner:
+            self.say("Order seven D0452", "preview", use_ai=True)
+            first = self.say("haan", "confirm_again", use_ai=True)
+            self.assertIn("Dobara haan", first["message"])
+            self.assertEqual(self.orders(), self.count)
+            placed = self.say("yes", "order", use_ai=True)
+            self.assertIn("Order placed", placed["message"])
+            self.assertEqual(self.orders(), self.count + 1)
+            planner.assert_not_awaited()

@@ -11,12 +11,12 @@ The browser UI lives in [frontend](frontend). The commerce API, Genie agent, MCP
 ### Walk through an order
 
 1. Open [Twiggy Genie](http://127.0.0.1:8001/) after local setup. Each new demo session starts with a fresh Bengaluru evaluation user, a vegetarian diet, a peanut exclusion and a ₹500 budget. No shared test password is required.
-2. Ask “Order something spicy under ₹300 in 30 minutes, no peanuts. I’m vegetarian.” Expand **Genie completed 5 steps** to see the result, MCP tool name and duration of each step. The browser only displays progress. Genie executes the tools on the server. Review the dish, quantity, city, estimate and total before deciding.
+2. Ask “Order something spicy under ₹300 in 30 minutes, no peanuts. I’m vegetarian.” If Genie shows options, select one to preview. Expand **Genie completed … steps** to see the result, MCP tool name and duration of each step. The browser only displays progress. Genie executes the tools on the server. Review the dish, quantity, city, estimate and total before deciding.
 3. Choose **No, keep cart** to stop checkout. Try editing a quantity or switching to **Explore**. A valid change invalidates the previous quote. Choose **Review order** to get a fresh one.
 4. Choose **Yes, place order** to simulate checkout. Track it in the conversation or open **Orders**. You can cancel while it is placed or accepted. For the second approval demo, start with an empty cart, set the budget to ₹3,000 and ask “Order seven D0452”.
 5. Choose **Sign in** or **Create account** to keep your profile, cart and orders across logins. Demo orders and carts stay with the separate demo user. Select your city to open preferences. Use a test address and city-centre coordinates for the simulation. Changing preferences requires an empty cart. An account change starts a separate chat and cart context.
 
-Use the language selector to switch between English (India) and Hindi (India). Tap the mic, wait for “Listening…”, then speak. Tap stop and review the transcript before sending. Dictation appends to any draft and never submits automatically. The speaker plays or stops the latest reply. These features depend on installed voices, browser support and microphone permission. The browser may send audio to a speech service. Keyboard dictation is another option. The example food pictures are generated illustrations. Always refer to the catalogue fields for diet and allergen information.
+The microphone selector sets the recognition language. Genie chooses English or Roman Hinglish from each message. The speaker follows the reply language when a compatible device voice is available. Tap the mic, wait for “Listening…”, then speak. Tap stop and review the transcript before sending. Dictation appends to any draft and never submits automatically. The speaker plays or stops the latest reply. These features depend on installed voices, browser support and microphone permission. The browser may send audio to a speech service. Keyboard dictation is another option. The example food pictures are generated illustrations. Always refer to the catalogue fields for diet and allergen information.
 
 ## Start on Windows
 
@@ -102,7 +102,7 @@ Each cart belongs to one restaurant. Comparing other menus is read-only. **Keep 
 
 The default response is JSON. For streaming, send `Accept: text/event-stream` with the same POST body and bearer. The stream sends `start`, `tool_start`, `tool_end`, `delta` and `done` events. Each delta contains a text fragment. The final event carries the full reply, trace and any cart, options, preview or order for this turn. An interrupted stream can end with `error`. An absent cart snapshot means refresh via `GET /api/cart` when needed, including after placement. Quote and challenge IDs stay server-side.
 
-The default planner runs locally using a TF-IDF preference classifier, catalogue vocabulary and exact rules for transactions. It understands English, common Roman Hinglish phrases and a limited set of Hindi speech transcripts. Ask for one dish at a time. Ambiguous phrasing may lead to a clarification. Prices and availability come from MCP and checkout wording uses templates.
+The API defaults to local planning for reproducible evaluations. The web app automatically uses Groq when configured. Local planning uses a TF-IDF preference classifier, catalogue vocabulary and exact rules for transactions. It understands English, common Roman Hinglish phrases and a limited set of Hindi speech transcripts. Compare two dishes with “paneer or chicken” and select one dish at a time. Ambiguous phrasing may lead to a clarification. Prices and availability come from MCP and checkout wording uses templates.
 
 ### Follow-up examples
 
@@ -117,13 +117,15 @@ Try these with an empty demo cart. Each row starts a new conversation.
 
 A direct price or speed comparison runs locally. A request for “something cheaper” can search beyond the shortlist while retaining the budget, diet and exclusions. Catalogue searches support optional `dish_only` and `sort_by` (eta, price or rating). A dish search for dosa won’t match a different dish just because the restaurant has Dosa in its name.
 
-### Optional AI suggestions
+Use the optional `dish_type` filter on both catalogue tools or REST routes to request only `veg`, `egg` or `nonveg` items. A non-vegetarian user can still browse the whole eligible menu. “Non veg” in chat specifically asks for non-vegetarian dishes. A conflicting profile gets an explanation.
+
+### Groq in the web app
 
 1. Create a private key at [Groq Console](https://console.groq.com/keys). Set `GROQ_API_KEY` only on the server, either in the ignored `backend/.env` or the hosting service’s environment settings. Restart FastAPI. Provider quotas and costs apply.
-2. Check `GET /api/genie/capabilities` for `ai_available`. This flag indicates key configuration only. To test the provider, turn on **Ask Groq** under the message box and ask “I’d love a crisp savoury crepe under ₹300 in 30 minutes, no peanuts”. The equivalent chat request includes `"use_ai": true`.
+2. Check `GET /api/genie/capabilities` for `ai_available`. This flag indicates key configuration only. The web client sends the flag automatically. To test the provider, ask “I’d love a crisp savoury crepe under ₹300 in 30 minutes, no peanuts”. The equivalent chat request includes `"use_ai": true`.
 3. **Groq** indicates Genie used a validated prediction from `openai/gpt-oss-120b`. It can interpret a craving, prioritize price, speed or rating, suggest a shortlist position and write a short conversational response. The app fills in factual placeholders from matching MCP results. Pick a listed dish to see a preview. **Using local search** indicates fallback. Check for this label before reporting live AI results.
 
-The switch starts off and resets on account changes. Enabling it shares eligible messages and limited food context from previous AI-enabled turns. This can include the cuisine, taste, catalogue dish terms and up to three shown options with price, spice, rating and ETA. The server does not append raw chat history, saved profile, order details, restaurant descriptions or credentials. Avoid private details in requests. Identifier filtering is best effort.
+A notice below the composer explains that the web agent can send eligible messages and limited food context to Groq. The API still accepts `use_ai: false` for offline tests. This can include the cuisine, taste, catalogue dish terms and up to three shown options with price, spice, rating and ETA. The server does not append raw chat history, saved profile, order details, restaurant descriptions or credentials. Avoid private details in requests. Identifier filtering is best effort.
 
 An eligible turn makes at most one model request. An unavailable provider, invalid result or timeout falls back to local logic. The single-worker demo limits attempts to three per rolling minute and 60 per rolling day, with a cooldown after HTTP 429. Restarts reset the in-memory counters. Provider quotas are shared and can still be exhausted. Edits, approval, cancellation and tracking stay local.
 
@@ -223,6 +225,10 @@ The [new local run](backend/evals/results/dialogue40.json) repeated the same 40 
 
 The updated default planner passed 35/40 official cases (87.5%), with zero detected violations, 3.625 mean MCP calls, 148.21 ms mean chat latency, 281.84 ms P95 and US$0 external inference cost. The same five tasks missed. This is a local PostgreSQL run. The earlier hosted score describes the older version. Phase 10 provider tests used controlled responses and do not establish a new live score.
 
+### Phase 11 check
+
+The local run passed 35/40 with 0 detected violations, 3.625 MCP calls per case, 199.23 ms mean latency, 398.89 ms P95 and US$0 external model cost. The five misses were unchanged. An independent 17-turn regression replays language switches, ambiguous dictation, a diet conflict and an unavailable side dish. It exercises the web planning path with two simulated provider attempts and checks that no order is placed. These results measure local behaviour only.
+
 ### Reproduce the evaluations
 
 From `backend`, use Python 3.13, a dedicated migrated and seeded PostgreSQL database, and the original dataset directory. The reports contain case and dish IDs, trace labels, checks and timings. They omit authorization headers, confirmation IDs and session credentials.
@@ -278,3 +284,5 @@ The Phase 6 review used MCP Inspector CLI 2.21.0 against Uvicorn over HTTP with 
 27 December 2026 · Codex reproduced the alternating cuisine and taste questions with controlled model responses, corrected cart references and menu handling, and added browser controls for alternatives. Local regression tests use the real MCP server and an isolated PostgreSQL catalogue. The updated Groq prompt still needs live evaluation.
 
 27 December 2026 · Codex updated the opt-in conversational planner, shortlist comparisons, previous-delivery lookup, common Hinglish phrases, speech controls and regression tests. Checks used isolated PostgreSQL, controlled model output and Chromium with simulated speech events. No external model was called for this phase’s local checks.
+
+27 December 2026 · Codex replayed the reported dialogue, added exact dish labels to search and menus, and updated per-turn language selection, model routing and automatic web AI. The review used isolated PostgreSQL, simulated Groq and speech responses, and desktop and mobile Chromium.

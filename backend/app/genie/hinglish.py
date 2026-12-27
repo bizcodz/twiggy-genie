@@ -20,8 +20,21 @@ WORDS = {
 HINDI = re.compile(
     r"[\u0900-\u097f]|\b(?:namaste|bhai|yaar|mujhe|chahiye|dikha\w*|batao|bataana|kuch|kya|kaisa|"
     r"kaunsa|kaun|wala|wali|waala|wahi|aur|teekhi?|teekha|tikha|meetha|mithai|jaldi|sast\w+|"
+    r"th?od[aie]|zara|m(?:i|ee|e)th?aa?|mithas|mithaas|kh?aunga|khaana|khau|"
+    r"chah?i?ye|chaiye|bh[ie]|karo|de do|pehla|pahla|doosra|dusra|teesra|"
+    r"meri|mera|maine|toh|bolo|kyun?|kyon|hain?|hoon|kaafi|lagta|lagenge|milega|raha|"
+    r"aaj|mann|mein|tum|tumhe|aap|apne|liye|khao|khaun|karna|chahoge|karein|karo|ya|thik|"
+    r"kitn[ai]|kaunse|kaisi|karen|karun|karna|suna|rahega|pehle|kam|ek|nhi|mujhko|"
+    r"pasand|chalo|sahi|achha|badiya|badhiya|suno|halka|shukriya|hinglish|"
     r"bina|mat|nahi|nahin|haan|kar do|kardo|ke andar|se kam|tak|bhookh|khana|acha|accha)\b", re.I
 )
+
+
+def hinglish(message: str) -> bool:
+    """Language follows this turn. A dish name alone is not a language signal."""
+    if re.search(r"\b(?:in english|english please|english mein)\b", message, re.I):
+        return False
+    return bool(HINDI.search(re.sub(r"\bchow mein\b", "", message, flags=re.I)))
 
 
 def localize(text: str) -> str:
@@ -29,6 +42,7 @@ def localize(text: str) -> str:
         text = re.sub(r"[\u0966-\u096f]", lambda m: str(int(m[0])), text)
         text = re.sub(r"[\u0900-\u0963]+", lambda m: WORDS.get(m[0], m[0]), text).strip("। ")
     replacements = (
+        (r"\b(?:nhi|nai chahiye)\b", "nahi"),
         (r"\b(?:mungfali|moongfali|moongphali|mungphali)\b", "peanut"),
         (r"\b(?:anda|ande)\b", "egg"),
         (r"\b(?:shakahari|shaakahari)\b", "veg"),
@@ -44,12 +58,16 @@ def localize(text: str) -> str:
         (r"\b(?:dikhao|dikha do|batao|suggest karo|kuch aur dikhao)\b", "show"),
         (r"\b(?:usi|ussi|wahi|same) (?:restaurant|jagah|dukaan) se\b", "from the same restaurant"),
         (r"\b(?:kuch aur|aur kuch)\b", "something else"),
-        (r"\b(?:meetha|mitha|mithai)\b", "dessert"),
+        (r"\b(?:m(?:i|ee|e)th?aa?|mithai)\b", "dessert"),
         (r"\b(?:halka|halka phulka)\b", "light"),
         (r"\b(?:sasta|sasti|saste)\b", "cheap"),
         (r"\bjaldi\b", "quick"),
         (r"\b(?:aur)\b", "and"),
     )
+    if re.fullmatch(r"(?:sabse )?(?:sasta|sasti) (?:kaun ?sa|kaunsi) hai\??", text):
+        return "which one is cheapest"
+    if re.fullmatch(r"(?:kaun ?sa|kaunsi) (?:sabse )?jaldi (?:aayega|ayega)\??", text):
+        return "which one is fastest"
     if re.fullmatch(r"(?:kuch aur|aur (?:kuch|options?))(?: dikhao| batao)?\??", text):
         return "show more"
     if re.fullmatch(r"(?:tum|aap) (?:hi )?(?:batao|decide karo|chuno|choose karo)", text):
@@ -60,3 +78,34 @@ def localize(text: str) -> str:
     for pattern, replacement in replacements:
         text = re.sub(pattern, replacement, text)
     return " ".join(text.split())
+
+
+HINDI_ERRORS = {
+    "DIET_OR_ALLERGEN": "Ye dish tumhari diet ya allergy se match nahi karti.",
+    "OVER_BUDGET": "Isse cart ka total budget se zyada ho jayega.",
+    "OVER_ETA": "Is order ki delivery mein zyada waqt lagega.",
+    "CLOSED": "Ye restaurant abhi band hai.",
+    "EMPTY_CART": "Abhi cart khaali hai.",
+    "INVALID_SESSION": "Dobara sign in karo.",
+    "STALE_CART": "Cart badal gaya hai. Naya preview dekh lo.",
+    "TOO_LATE_TO_CANCEL": "Khana ban raha hai, ab order cancel nahi ho sakta.",
+}
+
+
+def localized_question(message: str) -> str:
+    """Shared safety refusals for parser, cart and stale-selection errors."""
+    if "allergen" in message:
+        return "Menu se ye confirm nahi kar sakta. Kaunsa allergen avoid karna hai?"
+    if message.startswith(("Your cart changed", "Your cart has changed")):
+        return "Cart badal gaya hai. Dobara check karun?"
+    if message.startswith("That option isn’t listed"):
+        return "Ye option list mein nahi hai. Kaunsi dish dekhni hai?"
+    if message.startswith(("How many portions", "Can you use positive")):
+        return "Kitne portion chahiye? Ek se sau tak ka number batao."
+    if message.startswith(("I can’t verify that requirement", "The catalogue lists")):
+        return "Menu mein iski jaankari nahi hai. Koi aur filter lagayein?"
+    if message.startswith(("Which dish in your cart", "Which item would you like to replace")):
+        return "Cart ki kaunsi dish badalni hai?"
+    if message.startswith("Let’s choose one item"):
+        return "Ek baar mein ek dish chunte hain. Pehle kaunsi chahiye?"
+    return message

@@ -4,11 +4,12 @@ import re
 from uuid import UUID
 
 from ..cart_rules import Limits, tighten
-from .advice import comparison, ranked_reply
+from .advice import comparison, ranked_reply, recommend
 from .client import ToolFailure, Tools
-from .hinglish import HINDI
+from .dialogue import DIETS, MEAT, conflict, keep_browse, reference
+from .hinglish import HINDI_ERRORS, hinglish, localized_question
 from .language import Clarify, Intent, normalize, parse
-from .llm import food_context, interpret, opening, refine
+from .llm import food_context, interpret, opening, planning_mode, refine
 from .state import Reply, Turn, wants_usual
 from .suggestions import city_options, family, offer, recall, remember, restore, with_place
 
@@ -59,8 +60,10 @@ async def preview(turn: Turn, tools: Tools) -> Reply:
 async def approve(turn: Turn, tools: Tools) -> Reply:
     state = turn.previous.get("pending_question")
     quote = turn.previous.get("preview")
+    hindi = turn.context.get("hinglish")
     if not turn.pending or not quote or state not in {"confirm_order", "confirm_again"}:
-        raise Clarify("There’s no active checkout. What would you like to order or preview?")
+        raise Clarify("Abhi koi order review ke liye nahi hai. Kya mangwana hai?" if hindi else
+                      "There’s no active checkout. What would you like to order or preview?")
     args = {"confirmation_id": str(turn.pending)}
     if state == "confirm_again":
         args["second_challenge_id"] = turn.previous["challenge"]
@@ -71,11 +74,16 @@ async def approve(turn: Turn, tools: Tools) -> Reply:
         turn.cart = {k: v for k, v in quote.items() if k not in ("expires_at", "city")}
         return turn.reply(
             "confirm_again",
-            f"{lines(quote)} totals ₹{quote['total']:,}, above ₹2,000. No order has been placed. "
-            "Please confirm again. Should I place it? Reply yes.",
+            (f"{lines(quote)} ka total ₹{quote['total']:,} hai, jo ₹2,000 se zyada hai. "
+             "Abhi order place nahi hua. Pakka karun? Dobara haan bolo." if hindi else
+             f"{lines(quote)} totals ₹{quote['total']:,}, above ₹2,000. No order has been placed. "
+             "Please confirm again. Should I place it? Reply yes."),
             preview=quote,
         )
     turn.context["order_id"] = result["order_id"]
+    if hindi:
+        return turn.reply("order", f"₹{result['total']:,} ka order place ho gaya. "
+                          f"Kareeb {result['eta_minutes']} min lagenge.", order=result)
     return turn.reply("order", f"Order placed for ₹{result['total']:,}. "
                       f"Estimated delivery in {result['eta_minutes']} minutes.", order=result)
 
@@ -124,13 +132,54 @@ async def edit(turn: Turn, tools: Tools, cart: dict, **change) -> Reply:
     return await preview(turn, tools)
 
 
+async def alternatives(turn: Turn, tools: Tools, plan: Intent, restaurant_id: str | None,
+                       args: dict, quantity: int, limits: Limits) -> Reply:
+    """Compare one eligible result per requested dish, preserving the cart's restaurant."""
+    choices = []
+    missing = []
+    for dish in (plan.query, plan.alternative):
+        params = {**args, "q": dish, "dish_only": True}
+        if restaurant_id:
+            menu = await tools.call("get_menu", restaurant_id=restaurant_id, **params)
+            matches = [with_place(item, menu) for item in menu["items"]]
+        else:
+            results = await tools.call("search_restaurants", **params)
+            matches = [with_place(hit["best_match"], hit) for hit in results["restaurants"]]
+        if matches:
+            choices.append(matches[0])
+        else:
+            missing.append(dish)
+    hindi = turn.context.get("hinglish")
+    if not choices:
+        turn.context["question"] = "no_match"
+        raise Clarify("Dono mein se koi match nahi mila. Kuch aur dekhein?" if hindi else
+                      "Neither option fits your current limits. Should I look for another dish?")
+    if missing:
+        absent = missing[0].capitalize()
+        profile = DIETS.get(turn.profile_diet)
+        if profile and MEAT.search(missing[0]):
+            plan.opener = (f"Profile {profile} hai, toh {absent} nahi dikha sakta. {{pick}} {{price}} ka hai."
+                           if hindi else f"Your {profile} diet rules out {absent.lower()}. "
+                           "I found {pick} for {price}.")
+        else:
+            plan.opener = (f"{absent} nahi mila. {{pick}} {{price}} ka hai." if hindi else
+                           f"{absent} doesn’t fit your current filters. I found {{pick}} for {{price}}.")
+    else:
+        a, b = choices
+        plan.opener = (f"{a['name']} ₹{a['price']} ka hai aur {b['name']} ₹{b['price']} ka. Kaunsa loge?"
+                       if hindi else f"{a['name']} is ₹{a['price']} and {b['name']} is ₹{b['price']}. "
+                       "Which sounds better?")
+    return offer(turn, plan, choices, quantity, limits)
+
+
 async def find_food(
     turn: Turn, tools: Tools, plan: Intent, cart: dict, inferred: tuple[str, ...] = (),
 ) -> Reply:
     saved = Limits.model_validate(cart["limits"])
     limits = tighten(saved, plan.limits)
     if plan.same_place and not cart["restaurant_id"]:
-        raise Clarify("Your cart is empty. Which restaurant should I use?")
+        raise Clarify("Cart khaali hai. Kaunse restaurant se lena hai?" if turn.context.get("hinglish") else
+                      "Your cart is empty. Which restaurant should I use?")
     old = None
     if plan.swap and cart["items"]:
         old = select_line(cart["items"], plan.target)
@@ -160,21 +209,31 @@ async def find_food(
         restaurant_id = specified
 
     remember(turn, plan, limits, cart["version"], inferred)
+    if "q" not in inferred and (refusal := conflict(turn, plan, limits)):
+        return refusal
+    if plan.alternative:
+        return await alternatives(turn, tools, plan, restaurant_id, args, quantity, limits)
     if not restaurant_id:
         hits = (await tools.call("search_restaurants", **args))["restaurants"]
         if not hits and inferred and plan.browse:
             args = {k: v for k, v in args.items() if k not in inferred}
             if "cuisine" in inferred:
                 plan.filters.pop("cuisine", None)
+            if "q" in inferred:
+                plan.query = ""
+            plan.opener = ""
             hits = (await tools.call("search_restaurants", **args))["restaurants"]
         if not hits:
-            target = plan.query or plan.filters.get("cuisine") or "food"
+            turn.context["question"] = "no_match"
+            target = plan.query or plan.filters.get("cuisine") or (
+                "non-veg food" if plan.filters.get("dish_type") == "nonveg" else "food"
+            )
             count = f"{quantity} portions of " if quantity > 1 else ""
             window = f" in {limits.max_eta} minutes" if limits.max_eta else ""
             if turn.context.get("hinglish"):
                 raise Clarify(f"₹{cap:,} ke budget mein {target} ka match nahi mila. Koi aur dish dikhaun?")
-            raise Clarify(f"I couldn’t match {count}{target}{window} within ₹{cap:,} and your dietary limits. "
-                          "Which alternative should I try?")
+            raise Clarify(f"I couldn’t find {count}{target}{window} within ₹{cap:,} and your dietary limits. "
+                          "Shall I look for something else within those limits?")
         if plan.browse:
             choices = await city_options(turn, tools, hits, args)
             return offer(turn, plan, choices, quantity, limits)
@@ -229,7 +288,22 @@ async def find_food(
                           f"The cheapest matching addition costs ₹{cheapest:,}, bringing the total "
                           f"to ₹{total:,}. {prompt}", can_swap=can_swap)
     if not items:
-        raise Clarify(f"No matching dish fits your limits at {menu['name']}. Which alternative should I try?")
+        if cart["items"] and not old:
+            remaining = max(0, available)
+            hindi = turn.context.get("hinglish")
+            if turn.previous.get("question") == "other_dishes" and not plan.filters and not plan.query:
+                raise Clarify(f"{menu['name']} mein ₹{remaining} tak koi aur dish nahi mili. Cart dekhna hai?"
+                              if hindi else f"No other dish at {menu['name']} fits the ₹{remaining} left. "
+                              "Would you like to review your cart?")
+            turn.context["question"] = "other_dishes"
+            target = plan.query or ("spicy" if "min_spice" in plan.filters else "matching")
+            raise Clarify(f"{menu['name']} mein ₹{remaining} tak koi {target} dish nahi mili. "
+                          "Yahin se kuch aur dikhaun?" if hindi else
+                          f"I couldn’t find a {target} addition at {menu['name']} within the ₹{remaining} left. "
+                          "Should I check other dishes there?")
+        raise Clarify(f"{menu['name']} mein aisi dish nahi mili. Kuch aur dikhaun?"
+                      if turn.context.get("hinglish") else
+                      f"No matching dish fits your limits at {menu['name']}. Which alternative should I try?")
     if plan.browse:
         return offer(turn, plan, items, quantity, limits, old=old)
     chosen = items[0]["dish_id"]
@@ -241,10 +315,10 @@ async def find_food(
 
 async def handle_command(turn: Turn, tools: Tools, message: str, use_ai: bool) -> Reply | None:
     text = normalize(message)
-    hindi = bool(HINDI.search(message) or turn.previous.get("hinglish"))
-    if re.search(r"\b(?:in english|english please)\b", text):
-        hindi = False
+    hindi = hinglish(message)
     turn.context.update(hinglish=hindi, ai_context=use_ai)
+    if reply := reference(turn, text):
+        return reply
     if wants_usual(message):
         if not turn.usual:
             raise Clarify("Abhi koi delivered order nahi mila. Kya khana chahoge?" if hindi else
@@ -257,6 +331,9 @@ async def handle_command(turn: Turn, tools: Tools, message: str, use_ai: bool) -
         repeat.opener = ("Pichli delivery se ek dish dobara check ki." if hindi else
                          "Here’s one dish from your last delivery, checked at today’s price.")
         return await find_food(turn, tools, repeat, cart)
+    if (text in APPROVALS and not turn.pending
+            and turn.previous.get("question") in {"other_dishes", "diet_conflict", "no_match"}):
+        return await search(turn, tools, message, parse("anything"), False)
     if text in APPROVALS and not turn.pending and turn.previous.get("question") == "healthy_menu":
         cart = turn.cart = await tools.call("view_cart")
         if turn.previous["version"] != cart["version"]:
@@ -268,19 +345,19 @@ async def handle_command(turn: Turn, tools: Tools, message: str, use_ai: bool) -
         return await search(turn, tools, "show swaps", parse("show swaps"), False)
     elif text in APPROVALS:
         if turn.previous.get("choices") and not turn.pending:
-            turn.context.update(turn.previous)
-            turn.context["ai_context"] = bool(use_ai and turn.previous.get("ai_context"))
+            keep_browse(turn)
             raise Clarify("Kaunsi dish add karun? Pehla, doosra ya dish ka naam bolo." if hindi else
                           "Which option should I add for review? Say its number or “add your pick”.")
         return await approve(turn, tools)
-    if text in {"keep my cart", "keep cart", "keep the cart"}:
+    if text in {"keep my cart", "keep cart", "keep the cart", "cart rehne do"}:
         turn.cart = await tools.call("view_cart")
-        return turn.reply("cart", "I’ve kept your cart unchanged.")
+        return turn.reply("cart", "Cart waise hi hai." if hindi else "I’ve kept your cart unchanged.")
     if text in DECLINES or text in {"nahin", "nahi chahiye", "रुको", "rehne do"}:
         return turn.reply("declined", "Theek hai, cart waise hi rakha hai." if hindi else
                           "Checkout stopped. I’ve left your cart unchanged.")
     if re.match(r"^(?:yes|nope|haan)\b", text) or re.search(r"\b(?:don’t|don't|do not|not yet)\b", text):
-        raise Clarify("I’ve paused checkout. What should I change before a new preview?")
+        raise Clarify("Order rok diya hai. Naye preview se pehle kya badalna hai?" if hindi else
+                      "I’ve paused checkout. What should I change before a new preview?")
     if text.rstrip("?") in {"help", "what can you do", "who are you", "how does this work"}:
         return turn.reply("chat", "I can find food near you, compare dishes and help with an order. "
                           "Try “a quick dinner under ₹350” or “my usual”. I’ll ask before checkout.")
@@ -332,9 +409,10 @@ async def select_option(turn: Turn, tools: Tools, text: str) -> Reply | None:
         if cart["version"] != turn.previous.get("version"):
             raise Clarify("Your cart changed since I showed those options. Shall I look again?")
         if turn.previous.get("separate_cart"):
-            ai = turn.context.get("ai_context", False)
-            turn.context.update(turn.previous)
-            turn.context["ai_context"] = bool(ai and turn.previous.get("ai_context"))
+            keep_browse(turn)
+            if turn.context.get("hinglish"):
+                return turn.reply("clarify", "Doosre restaurant se lene ke liye pehle cart khaali karna hoga. "
+                                  "Abhi cart waise hi hai.", separate_cart=True)
             return turn.reply("clarify", "I kept your cart. To choose from a different restaurant, "
                               "say “clear cart” first or keep your current items.", separate_cart=True)
         chosen = choices[index]["dish_id"]
@@ -371,12 +449,13 @@ async def follow_up(turn: Turn, tools: Tools, message: str, plan: Intent, use_ai
             raise Clarify("Your cart changed since I showed those options. Shall I look again?")
         context = food_context(turn.previous) if use_ai else {}
         focus = 0
-        if context and not plan.priority and (plan.delegate or text.startswith(("why", "what would", "kyun"))):
+        if (context and not plan.priority and text not in {"anything", "kuch bhi"}
+                and (plan.delegate or text.startswith(("why", "what would", "kyun")))):
             tools.emit("planning", {})
             advice = await interpret(message, context)
             if advice and advice.intent in {"compare", "recommend"} and advice.limits() == Limits():
-                turn.planner = "groq"
-                plan.opener = opening(advice.opening)
+                plan.opener = opening(advice.opening, hindi=bool(hindi))
+                turn.planner = "groq" if plan.opener or advice.focus else "fallback"
                 if advice.intent == "compare" and not text.startswith(("why", "kyun")):
                     focus = advice.focus
             elif advice is None:
@@ -461,9 +540,12 @@ async def search(turn: Turn, tools: Tools, message: str, plan: Intent, use_ai: b
     asked = turn.previous.get("pending_question") == "preference"
     question = None
     inferred: tuple[str, ...] = ()
-    # Exact edits, approvals and order management never reach an external model.
-    if (use_ai and not continuation and not plan.same_place and not plan.swap
-            and not plan.restaurant and not re.fullmatch(r"D[0-9]{4}", plan.query)):
+    mode = planning_mode(plan, hindi=bool(hindi), has_items=bool(cart["items"]),
+                         continuation=continuation) if use_ai else "local"
+    if (use_ai and mode == "local" and not plan.swap and not plan.restaurant and not plan.same_place
+            and not re.fullmatch(r"D[0-9]{4}", plan.query)):
+        plan.browse = True
+    if mode == "interpret":
         tools.emit("planning", {})
         plan.browse = True
         context = food_context(turn.previous) if turn.previous.get("version") == cart["version"] else {}
@@ -475,7 +557,7 @@ async def search(turn: Turn, tools: Tools, message: str, plan: Intent, use_ai: b
             if (proposal.intent == "compare" and choices and context and not new_filters
                     and proposal.limits() == Limits() and not proposal.dish and not proposal.cuisine
                     and not proposal.spice):
-                refine(plan, proposal)
+                refine(plan, proposal, hindi=bool(hindi))
                 return ranked_reply(turn, plan, proposal.focus)
             # Only broaden if the user's own words give us a searchable preference.
             if plan.query or plan.filters or plan.limits.diet:
@@ -485,7 +567,7 @@ async def search(turn: Turn, tools: Tools, message: str, plan: Intent, use_ai: b
                 if "cuisine" not in plan.filters and proposal.cuisine:
                     hints.append("cuisine")
                 inferred = tuple(hints)
-            question = refine(plan, proposal)
+            question = refine(plan, proposal, hindi=bool(hindi))
             if proposal.intent == "recommend" and not question and not plan.query and not plan.filters:
                 plan.delegate = True
 
@@ -500,10 +582,28 @@ async def search(turn: Turn, tools: Tools, message: str, plan: Intent, use_ai: b
             turn.context.update(question="preference", limits=plan.limits.model_dump())
             remember(turn, plan, plan.limits, cart["version"], ())
             if hindi:
-                raise Clarify("Aaj kya pasand karoge, kuch teekha, halka ya meetha?")
+                raise Clarify(question or "Aaj kya pasand karoge, kuch teekha, halka ya meetha?")
             raise Clarify(question or "What sounds good right now, a favourite dish or a particular cuisine?")
         plan.browse = True
-    return await find_food(turn, tools, plan, cart, inferred)
+    result = await find_food(turn, tools, plan, cart, inferred)
+    if mode == "shortlist" and result.options and not result.separate_cart:
+        tools.emit("planning", {})
+        advice = await interpret(message, food_context(turn.context))
+        if advice is None:
+            result.planner = turn.planner = "fallback"
+        elif advice.intent in {"compare", "recommend"}:
+            # Advice can highlight a filtered option. It cannot change its terms.
+            lead = opening(advice.opening, hindi=bool(hindi))
+            idx = (advice.focus or 1) - 1
+            if lead and 0 <= idx < len(result.options) and (not plan.priority or idx == 0):
+                turn.context["pick"] = result.pick_index = idx
+                result.planner = turn.planner = "groq"
+                suffix = result.message.removeprefix(result.option_prompt)
+                result.option_prompt = recommend(result.options[idx], turn.context["quantity"], bool(hindi), lead)
+                result.message = result.option_prompt + suffix
+            else:
+                result.planner = turn.planner = "fallback"
+    return result
 
 
 async def respond(turn: Turn, tools: Tools, message: str, use_ai: bool) -> Reply:
@@ -513,6 +613,15 @@ async def respond(turn: Turn, tools: Tools, message: str, use_ai: bool) -> Reply
         if result := await select_option(turn, tools, normalize(message)):
             return result
     plan = parse(message)
+    if (plan.quantity and not (plan.query or plan.filters or plan.restaurant or plan.swap or plan.priority)
+            and plan.limits == Limits() and re.match(r"^(?:i )?need\b", plan.text)):
+        # An unrecognised dictated noun after a quantity cannot select a dish.
+        prior = turn.previous.get("choices", [])
+        if len(prior) == 1:
+            keep_browse(turn)
+            name = prior[0]["name"].split(" (")[0]
+            return turn.reply("clarify", f"Did you mean {name}? Say “the first one” to review it.")
+        return turn.reply("clarify", "I’m not sure I caught the dish name. Which dish did you mean?")
     if result := await follow_up(turn, tools, message, plan, use_ai):
         return result
     if result := await change_cart(turn, tools, plan):
@@ -528,9 +637,14 @@ async def run(turn: Turn, tools: Tools, message: str, *, use_ai: bool = False) -
             # A clarification carries forward restrictions, never checkout authority.
             turn.context.update(search=turn.previous["search"], version=turn.previous["version"],
                                 question="preference", limits=turn.previous["limits"])
-        reply = turn.reply("clarify", str(exc))
+        detail = str(exc)
+        if turn.context.get("hinglish"):
+            detail = localized_question(detail)
+        reply = turn.reply("clarify", detail)
     except ToolFailure as exc:
         detail = ERRORS.get(exc.code, "I couldn’t complete that request. Check your cart and request a fresh preview.")
+        if turn.context.get("hinglish"):
+            detail = HINDI_ERRORS.get(exc.code, "Ye kaam poora nahi hua. Cart check karke naya preview maango.")
         reply = turn.reply("blocked", detail)
     reply.trace = tools.trace
     return reply

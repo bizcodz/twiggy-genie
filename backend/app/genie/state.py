@@ -25,6 +25,7 @@ AIStatus = Literal["local", "groq", "fallback"]
 
 
 class Reply(BaseModel):
+    language: Literal["en", "hinglish"] = "en"
     planner: AIStatus = "local"
     conversation_id: UUID
     turn_id: int
@@ -57,11 +58,13 @@ class Turn:
     confirmation: UUID | None = None
     cart: dict | None = None
 
+    profile_diet: str = "nonveg"
     usual: tuple[str, str] | None = None
 
     def reply(self, status, message, **extra) -> Reply:
         return Reply(
             conversation_id=self.id, turn_id=self.number, status=status,
+            language="hinglish" if self.context.get("hinglish") else "en",
             message=message, cart=self.cart, planner=self.planner, **extra,
         )
 
@@ -100,7 +103,7 @@ def reserve(db: Session, identity: tuple[User, UserSession], body: Message) -> T
         raise HTTPException(409, "Duplicate or out-of-order turn") from exc
 
     turn = Turn(chat.id, body.turn_id, session.id, user.budget_paise // 100,
-                chat.context, chat.pending_confirmation_id)
+                chat.context, chat.pending_confirmation_id, profile_diet=user.diet)
     if wants_usual(body.message):
         # Only a reference to the most recent delivered dish. Re-read live terms via MCP.
         last_item = db.execute(

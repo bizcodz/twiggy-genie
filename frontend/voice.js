@@ -15,7 +15,7 @@ const problems = {
 
 export function languageControl() {
   if (!Recognition && !synth) return ''
-  return `<select id="voiceLanguage" aria-label="Voice language" title="Microphone and read-aloud language">
+  return `<select id="voiceLanguage" aria-label="Microphone language" title="Microphone language">
     <option value="en-IN">English (IN)</option>
     <option value="hi-IN" ${language() === 'hi-IN' ? 'selected' : ''}>हिन्दी (IN)</option>
   </select>`
@@ -121,8 +121,11 @@ export function dictate(notice) {
 
 function spokenText(reply) {
   const text = reply.options?.length ? reply.option_prompt : reply.message
-  const choices = reply.options?.map((d, i) => `Option ${i + 1}. ${d.name}, ${d.price} rupees.`) || []
-  return [text, ...choices].join(' ').replace(/₹([\d,]+)/g, (_, price) => price.replaceAll(',', '') + ' rupees')
+  const hindi = reply.language === 'hinglish'
+  const choices = reply.options?.map((d, i) => hindi
+    ? `${['Pehla', 'Doosra', 'Teesra'][i]}, ${d.name}, ${d.price} rupaye.`
+    : `Option ${i + 1}. ${d.name}, ${d.price} rupees.`) || []
+  return [text, ...choices].join(' ').replace(/₹([\d,]+)/g, (_, price) => price.replaceAll(',', '') + (hindi ? ' rupaye' : ' rupees'))
     .replace(/(\d+)\/5/g, '$1 out of 5').replace(/★/g, ' stars').replace(/×/g, ' times ')
     .replace(/\bmin\b/g, 'minutes').replaceAll('·', ',')
 }
@@ -132,7 +135,7 @@ export function readReply(reply, notice) {
   stopInput()
   if (!synth || !window.SpeechSynthesisUtterance) return notice('Read-aloud is unavailable in this browser.')
   const button = $('[data-act="read"]')
-  const lang = language()
+  const lang = reply.language === 'hinglish' ? 'hi-IN' : reply.language === 'en' ? 'en-IN' : language()
   const voices = synth.getVoices()
   const voice = voices.find((v) => v.lang.replace('_', '-') === lang) ||
     voices.find((v) => v.lang.startsWith(lang.slice(0, 2)))

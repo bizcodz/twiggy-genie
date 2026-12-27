@@ -76,3 +76,15 @@ test('read-aloud uses the selected language and stops queued speech', () => {
   second.onend()
   assert.equal(spoken, second)
 })
+
+test('read-aloud follows the latest message even when dictation uses another language', () => {
+  setLanguage('hi-IN')
+  readReply({ language: 'en', message: 'Your total is ₹250.' }, notice)
+  assert.equal(spoken.lang, 'en-IN')
+  stopVoice()
+  setLanguage('en-IN')
+  readReply({ language: 'hinglish', message: 'Total ₹250 hai.' }, notice)
+  assert.equal(spoken.lang, 'hi-IN')
+  assert.match(spoken.text, /250 rupaye/)
+  stopVoice()
+})

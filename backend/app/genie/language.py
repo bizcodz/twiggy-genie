@@ -93,6 +93,7 @@ class Clarify(ValueError):
 class Intent:
     text: str
     query: str = ""
+    alternative: str = ""
     restaurant: str = ""
     quantity: int | None = None
     limits: Limits = field(default_factory=Limits)
@@ -106,6 +107,7 @@ class Intent:
     priority: str = ""
     opener: str = ""
     delegate: bool = False
+    speech_repair: bool = False
 
 
 def normalize(message: str) -> str:
@@ -113,6 +115,8 @@ def normalize(message: str) -> str:
     text = re.sub(r"(?<=\d),(?=\d{3}\b)", "", text)
     text = re.sub(r"\b(biryani|dosa|idli|brownie|paratha|roll|salad|dessert)s\b", r"\1", text)
     text = re.sub(r"\b(?:biriyani|biryanni)\b", "biryani", text)
+    text = re.sub(r"\b(?:non[- ]?(?:wedge|vej|vegetarian|veg))\b", "non veg", text)
+    text = re.sub(r"\brav[ae] (?:akma|up ma|uppma)\b", "rava upma", text)
     text = re.sub(r"\b(?:veggie|vegetarian)\b", "veg", text)
     text = re.sub(r"\b(?:don't|do not) know (?:what|which)(?: to (?:eat|order|choose))?\b", "unsure", text)
     return localize(" ".join(text.replace("-", " ").split()).strip(" .!"))
@@ -160,6 +164,9 @@ def parse(message: str) -> Intent:
     text = normalize(message)
     plan = Intent(text)
     plan.delegate = bool(re.search(r"\b(?:you (?:decide|choose|pick)|surprise me|your (?:call|pick)|pick for me|anything works)\b", text))
+    if re.fullmatch(r"(?:anything|whatever|kuch bhi|kuch order karo|kuch bhi order karo|order anything|"
+                    r"order something for me|pick something|kuch bhi chalega)(?: please)?\??", text):
+        plan.delegate = True
     for pattern, key in (
         ("cheap|cheapest|cheaper|affordable|budget friendly|low cost|inexpensive", "price"),
         ("fastest|quickest|quick|fast|asap|soonest|in a hurry", "speed"),
@@ -185,12 +192,19 @@ def parse(message: str) -> Intent:
     diet = None
     if re.search(r"\bjain\b", text):
         diet = "jain"
+    elif (re.search(r"\b(?:asked for|wanted|meant|said|maine)\s+(?:only )?non veg\b", text)
+          and re.search(r"\b(?:showing|suggesting|giving|dikha\w*)\b.*(?<!non )\bveg\b", text)):
+        # The vegetarian result is the subject of the complaint, not a new filter.
+        diet = "nonveg"
     elif re.search(r"(?<!non )\bveg\b", text):
         diet = "veg"
     elif "eggetarian" in text:
         diet = "eggetarian"
-    elif re.search(r"\bnon ?veg\b", text):
+    elif re.search(r"\bnon veg\b", text):
         diet = "nonveg"
+    if diet == "nonveg":
+        plan.filters["dish_type"] = "nonveg"
+        plan.browse = True
 
     excluded = exclusions(text)
     time = re.search(r"\b(\d{1,4})\s*(?:min(?:ute)?s?|mins?|minut)\b", text)
@@ -211,14 +225,14 @@ def parse(message: str) -> Intent:
         caps["under" if money[1] in {"under", "below", "less than"} else "max_total"] = cap
         clean = clean.replace(money[0], " ")
     plan.limits = Limits.model_validate(dict(diet=diet, exclude=excluded, max_eta=eta, **caps))
-    plan.browse = bool(re.search(r"\b(?:show|suggest|list|find|options?|recommend|browse|menu|what|which|can you suggest)\b", text))
+    plan.browse |= bool(re.search(r"\b(?:show|suggest|list|find|options?|recommend|browse|menu|what|which|can you suggest)\b", text))
     plan.browse |= bool(plan.priority or plan.delegate or "unsure" in text)
     plan.more = bool(re.fullmatch(
         r"(?:please )?(?:(?:show|give)(?: me)? )?(?:more(?: options| choices| dishes| results)?|"
         r"(?:any |some )?(?:different|other)(?: options| choices| dishes)|(?:something|anything) else|"
         r"what else(?: do you have)?|next(?: options)?)(?: please)?\??", text
     ))
-    plan.other = bool(re.search(r"\b(?:another|other|different|(?:something|anything|what) else)\b", text))
+    plan.other = bool(re.search(r"\b(?:another|other|different|bhi|(?:something|anything|what) else)\b", text))
     reference = re.compile(
         r"\b(?:(?:from|at) )?(?:(?:the |this |that )?same (?:restaurant|place)"
         r"(?: (?:as|in|from) (?:the |my )?cart)?|(?:this|that) (?:place|restaurant)|"
@@ -239,7 +253,7 @@ def parse(message: str) -> Intent:
         clean = clean.replace(rest[0], " ")
 
     words = "|".join(NUMBERS)
-    qty = re.search(rf"\b(?:for|make (?:it|that)|change (?:it|that) to|quantity(?: to)?|set (?:it )?to|add|order|get me|give me|i want)\s+(\d+|{words})\b", clean)
+    qty = re.search(rf"\b(?:for|make (?:it|that)|change (?:it|that) to|quantity(?: to)?|set (?:it )?to|add|order|get me|give me|i want|(?:i )?need)\s+(\d+|{words})\b", clean)
     if not qty:
         hindi_qty = re.search(r"\b(ek|do|teen) (?=(?:plates? |portions? )?(?:" + DISH.pattern + "))", clean)
         if hindi_qty:
@@ -259,7 +273,11 @@ def parse(message: str) -> Intent:
     plan.swap = bool(plan.target or re.search(r"\b(?:less spicy|milder|less heat|less spice|kam teekha)\b", clean))
     ids = re.findall(r"\bd\d{4}\b", clean)
     matches = DISH.findall(clean)
-    if len(ids) > 1 or (not ids and len(set(matches)) > 1):
+    if (not ids and len(matches) == 2 and matches[0] != matches[1]
+            and re.search(r"\b(?:or|ya)\b", clean) and not plan.swap):
+        plan.alternative = matches[1]
+        plan.browse = True
+    elif len(ids) > 1 or (not ids and len(set(matches)) > 1):
         raise Clarify("Let’s choose one item at a time. Which dish should I start with?")
     if ids:
         plan.query = ids[0].upper()
@@ -274,17 +292,22 @@ def parse(message: str) -> Intent:
     cuisines = {k: v for k, v in scores.items() if k not in {"hot", "mild"}}
     if cuisines:
         plan.filters["cuisine"] = max(cuisines, key=lambda k: cuisines[k])
+    if re.search(r"\brav[ae] (?:akma|up ma|uppma)\b", message, re.I):
+        plan.speech_repair = True
+        plan.browse = True  # A speech correction is a suggestion, never an edit.
+    if plan.query and re.match(r"^(?:i )?need\b", text):
+        plan.browse = True
     # Keep an unfamiliar dish noun in a targeted request. A generic preference
     # such as "spicy" must not silently replace an unavailable named item.
     if not plan.query and not plan.restaurant:
         named = re.match(
-            r"^(?:please )?(?:order|add|get me|give me|i want)\s+"
+            r"^(?:please )?(?:order|add|get me|give me|i want|(?:i )?need)\s+"
             r"(?:(?:a|an|some|spicy|mild|veg|jain|nonveg|healthy|\d+)\s+)*"
             r"([a-z]+)\b", clean,
         )
         if named and named[1] not in NUMBERS + [
             "any", "another", "other", "different", "food", "something", "breakfast", "lunch", "dinner", "meal", "anything",
-            "light", "whatever", "snack", "the", "it", "me", "some", "portions", "no", "without",
+            "non", "light", "whatever", "snack", "the", "it", "me", "some", "portions", "no", "without",
         ] and not MODEL.predict(named[1]) and not cuisines:
             plan.query = named[1]
     return plan

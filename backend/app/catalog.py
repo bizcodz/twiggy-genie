@@ -16,6 +16,9 @@ class Filters(BaseModel):
     sort_by: Literal["eta", "price", "rating"] = "eta"
     cuisine: str | None = Field(default=None, min_length=1, max_length=60)
     diet: Diet | None = None
+    dish_type: Literal["veg", "egg", "nonveg"] | None = Field(
+        default=None, description="Exact dish label, intersected with profile and diet restrictions."
+    )
     exclude: list[Allergen] = Field(default_factory=list)
     min_rating: float = Field(default=0, ge=0, le=5)
     min_spice: int = Field(default=0, ge=0, le=5)
@@ -137,6 +140,8 @@ def _menus(db: Session, user: User, filters: Filters, restaurant_id=None) -> lis
         if not filters.dish_only:
             fields += (menu.restaurant_id, menu.name, menu.cuisine)
         if query and not any(query in value.casefold() for value in fields):
+            continue
+        if filters.dish_type and dish.veg_type != filters.dish_type:
             continue
         if not can_eat(user, dish, diet=filters.diet, exclude=filters.exclude):
             continue

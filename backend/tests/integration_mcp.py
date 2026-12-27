@@ -220,3 +220,19 @@ class MCPIntegration(TestCase):
         self.assertEqual(self.call(a, "place_order", args)["status"], "PLACED")
         self.call(a, "place_order", args, error="CONFIRMATION_UNAVAILABLE")
         self.assertEqual(self.call(a, "view_cart")["items"], [])
+
+    def test_dish_type_exact_search_and_menu_intersect_with_profile(self):
+        query = {"dish_type": "nonveg"}
+        for diet in ("veg", "jain", "eggetarian"):
+            response = self.call(self.account(diet=diet), "search_restaurants", query)
+            self.assertEqual(response["restaurants"], [])
+        token = self.account(diet="nonveg")
+        hits = self.call(token, "search_restaurants", query)["restaurants"]
+        self.assertTrue(hits)
+        self.assertTrue(all(r["best_match"]["veg_type"] == "nonveg" for r in hits))
+        result = self.call(token, "get_menu", {**query, "restaurant_id": hits[0]["restaurant_id"]})
+        self.assertTrue(result["items"])
+        for dish in result["items"]:
+            self.assertEqual(dish["veg_type"], "nonveg")
+            self.assertNotIn("peanut", dish["allergens"])
+        self.assertTrue(self.call(token, "search_restaurants", {"dish_type": "veg"})["restaurants"])

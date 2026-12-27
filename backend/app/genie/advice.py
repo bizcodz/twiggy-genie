@@ -35,7 +35,8 @@ def recommend(item: dict, quantity: int, hindi: bool, opener: str = "") -> str:
     name = item["name"]
     eta = item["eta_minutes"]
     facts = {
-        "{pick}": name, "{price}": f"₹{item['price']:,}", "{heat}": f"{item['spice_level']}/5",
+        "{pick}": name, "{place}": item["restaurant_name"],
+        "{price}": f"₹{item['price']:,}", "{heat}": f"{item['spice_level']}/5",
         "{rating}": f"{item['rating']:.1f}★", "{eta}": f"{eta} min",
     }
     if "{eta}" in opener and eta is None:
@@ -45,17 +46,21 @@ def recommend(item: dict, quantity: int, hindi: bool, opener: str = "") -> str:
         for slot, value in facts.items():
             lead = lead.replace(slot, value)
     else:
-        pick = f"Meri pick {name} hai." if hindi else f"I’d pick {name}."
-        lead = f"{opener} {pick}".strip()
-    if quantity == 1 and any(k in opener for k in ("{price}", "{eta}", "{heat}", "{rating}")):
+        if opener:
+            lead = f"{opener} {name}."
+        elif hindi:
+            lead = f"{name} kaisa rahega?"
+        else:
+            lead = f"How about {name}?"
+    if quantity == 1 and ("{price}" in opener or "{eta}" in opener):
         return lead
     if quantity > 1 or eta is None:
         return f"{lead} {item['restaurant_name']} · {summary(item, quantity, hindi)}."
     price = facts["{price}"]
     place = item["restaurant_name"]
     if hindi:
-        return f"{lead} {place} se {price} mein, lagbhag {eta} min mein aa sakta hai."
-    return f"{lead} It’s {price} from {place}, with delivery in about {eta} minutes."
+        return f"{lead} {place} se {price} ka padega, aur kareeb {eta} min lagenge."
+    return f"{lead} {place} has it for {price}, about {eta} minutes away."
 
 
 def comparison(text: str) -> bool:
@@ -96,6 +101,11 @@ def ranked_reply(turn: Turn, plan: Intent, focus: int = 0) -> Reply:
     qty = prev["quantity"]
     sentence = recommend(item, qty, hindi, plan.opener)
     explain = plan.text.startswith(("why", "kyun", "kyon"))
+    if plan.delegate and not plan.opener:
+        sentence = (f"Chalo, {item['name']} lete hain. Iski rating {item['rating']:.1f}★ hai "
+                    f"aur total ₹{item['price'] * qty} hoga." if hindi else
+                    f"I’d go with {item['name']}. It’s rated {item['rating']:.1f}★ "
+                    f"and comes to ₹{item['price'] * qty}.")
     if explain and not plan.opener:
         heat = item["spice_level"]
         sentence = (f"{item['name']} ka spice level {heat}/5 hai." if hindi else
@@ -108,6 +118,13 @@ def ranked_reply(turn: Turn, plan: Intent, focus: int = 0) -> Reply:
         wait = item["eta_minutes"]
         sentence = (f"{item['name']} sabse jaldi aa sakta hai, kareeb {wait} min mein." if hindi else
                     f"{item['name']} has the shortest estimate at {wait} minutes.")
+    if re.search(r"\b(?:how much|price|kitna|kitne)\b", plan.text) and not key:
+        cost = item["price"] * qty
+        sentence = (f"{item['name']} ka total ₹{cost} hoga." if hindi else
+                    f"{qty} × {item['name']} comes to ₹{cost}.")
+    elif re.search(r"\b(?:how long|eta)\b", plan.text) and item["eta_minutes"] is not None:
+        sentence = (f"{item['name']} ke liye kareeb {item['eta_minutes']} min lagenge." if hindi else
+                    f"{item['name']} should take about {item['eta_minutes']} minutes.")
     differences = []
     for other in items:
         if item is other:
@@ -125,19 +142,21 @@ def ranked_reply(turn: Turn, plan: Intent, focus: int = 0) -> Reply:
         elif other["rating"] < item["rating"]:
             differences.append(f"{other['name']} ki rating {other['rating']}★ hai." if hindi else
                                f"{other['name']} is rated {other['rating']}★ in comparison.")
-    if differences:
+    if differences and not (plan.delegate and len(sentence) > 100):
         sentence += " " + differences[-1 if explain else 0]
     elif len(items) > 1 and key == "price" and not ordinal:
-        sentence += " The lowest price is a tie."
+        sentence += " Dono ka daam barabar hai." if hindi else " The lowest price is a tie."
     if "allerg" in plan.text or "contain" in plan.text:
         labels = ", ".join(a.replace("_", " ") for a in item["allergens"]) or "none listed"
-        sentence += f" Listed allergens — {labels}. The catalogue can’t verify cross-contact."
+        sentence += (f" Menu ke hisaab se allergens — {labels}. Cross-contact ki jaankari nahi hai." if hindi else
+                     f" Listed allergens — {labels}. The catalogue can’t verify cross-contact.")
     if prev.get("separate_cart"):
-        sentence += " Your current cart is unchanged. This would require switching restaurants."
+        sentence += (" Cart waise hi hai. Iske liye restaurant badalna hoga." if hindi else
+                     " Your current cart is unchanged. This would require switching restaurants.")
     elif prev.get("replace"):
-        sentence += " Select a replacement to review the swap."
-    else:
-        sentence += " Review ke liye “add it” bolo." if hindi else " Say ‘add it’ to review this one."
+        sentence += (" Badalne ke liye ek dish chuno." if hindi else " Select a replacement to review the swap.")
+    elif plan.delegate:
+        sentence += " Preview ke liye ‘wahi add karo’ bolo." if hindi else " Say ‘add it’ to review it."
     turn.context.update({k: v for k, v in prev.items() if k not in {"ai_context", "hinglish"}})
     turn.context["pick"] = index
     turn.context["ai_context"] = bool(turn.context.get("ai_context") and prev.get("ai_context"))

@@ -88,3 +88,16 @@ class GenieLanguageTests(TestCase):
             parse("bina sesame wala dosa")
         self.assertNotIn(normalize("haan par ruko"), APPROVALS)
         self.assertNotIn(normalize("हाँ लेकिन रुको"), APPROVALS)
+
+    def test_per_message_language_and_common_speech_variants(self):
+        from app.genie.hinglish import hinglish
+
+        for message in ("Meeta", "mitha", "thoda mita kuch chaye", "mujhe kuch meetha chahiye"):
+            self.assertEqual(parse(message).filters.get("cuisine"), "Desserts")
+            self.assertTrue(hinglish(message))
+        for message in ("the first one", "anything", "non veg", "I'd like chow mein", "in English please"):
+            self.assertFalse(hinglish(message))
+        self.assertEqual(parse("Kaunsa sabse jaldi aayega?").priority, "speed")
+        self.assertEqual(parse("Sabse sasta kaunsa hai?").priority, "price")
+        self.assertTrue(parse("Need two rava Akma").speech_repair)
+        self.assertEqual(parse("non-wedge").filters["dish_type"], "nonveg")

@@ -117,3 +117,26 @@ class PlannerTests(IsolatedAsyncioTestCase):
             self.assertEqual(llm.opening(unsafe), "")
         self.assertEqual(llm.opening("For a busy day, try {pick} at {price}."),
                          "For a busy day, try {pick} at {price}.")
+
+    async def test_language_is_per_turn_in_prompt_and_generated_reply(self):
+        def handler(request):
+            messages = json.loads(request.content)["messages"]
+            self.assertEqual(messages[0]["content"], llm.HINGLISH_PROMPT)
+            return self.reply()
+
+        client = httpx.AsyncClient(transport=httpx.MockTransport(handler))
+        with patch.object(llm, "AsyncClient", return_value=client):
+            self.assertIsNotNone(await llm.interpret("bhai kuch batao"))
+        self.assertEqual(llm.opening("Jaldi hai toh meri pick {pick} hai."), "")
+        self.assertEqual(llm.opening("Try {pick} at {price}.", hindi=True), "")
+        self.assertEqual(llm.opening("Try this."), "")
+        self.assertEqual(llm.opening("It is {pick} or {pick}", hindi=True), "")
+        self.assertTrue(llm.opening("Meri pick {pick} hai.", hindi=True))
+        self.assertNotIn("language", llm.food_context({"ai_context": True, "hinglish": True}))
+
+    def test_guessed_speed_is_not_an_explicit_time_or_budget(self):
+        plan = parse("I need a quick meal")
+        prediction = llm.FoodPlan(**{**self.prediction, "minutes": 30, "under_rupees": 300})
+        llm.refine(plan, prediction)
+        self.assertIsNone(plan.limits.max_eta)
+        self.assertIsNone(plan.limits.under)

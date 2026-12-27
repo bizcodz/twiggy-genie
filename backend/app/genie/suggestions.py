@@ -15,10 +15,12 @@ def family(item: dict) -> str:
 
 def restore(plan: Intent, saved: dict) -> None:
     if plan.filters.keys() & {"min_spice", "max_spice"}:
-        plan.filters = {**{k: v for k, v in saved["filters"].items() if k == "cuisine"}, **plan.filters}
+        keep = {k: v for k, v in saved["filters"].items() if k not in {"min_spice", "max_spice"}}
+        plan.filters = {**keep, **plan.filters}
     else:
         plan.filters = {**saved["filters"], **plan.filters}
     plan.query = plan.query or saved["query"]
+    plan.alternative = plan.alternative or saved.get("alternative", "")
     plan.restaurant = plan.restaurant or saved["restaurant"]
     plan.quantity = plan.quantity or saved["quantity"]
     plan.limits = tighten(Limits.model_validate(saved["limits"]), plan.limits)
@@ -48,6 +50,15 @@ def recall(turn: Turn, plan: Intent, cart: dict) -> bool:
     new_request = plan.restaurant or plan.swap or re.match(
         r"^(?:please )?(?:add|order|get me|give me|i want)\b", plan.text
     )
+    if prev.get("question") in {"other_dishes", "diet_conflict", "no_match"} and (
+            plan.more or (plan.delegate and not plan.query and not plan.filters)):
+        if cart["version"] != prev.get("version"):
+            raise Clarify("Your cart changed. Shall I look again?")
+        plan.limits = tighten(Limits.model_validate(saved["limits"]), plan.limits)
+        plan.same_place = plan.other = bool(cart["items"])
+        plan.restaurant = saved["restaurant"]
+        plan.browse = True
+        return True
     if swaps or plan.more or (prev.get("can_swap") and plan.same_place and not plan.query):
         if cart["version"] != prev.get("version"):
             raise Clarify("Your cart changed. Which dish should I look for now?")
@@ -60,10 +71,14 @@ def recall(turn: Turn, plan: Intent, cart: dict) -> bool:
     if new_request or plan.same_place or cart["version"] != prev.get("version"):
         return False
     new_cuisine = plan.filters.get("cuisine")
-    changing_menu = new_cuisine and new_cuisine != saved["filters"].get("cuisine") and (
-        saved["same_place"] or saved["swap"] or saved["restaurant"]
-    )
-    if changing_menu or (plan.query and plan.query != saved["query"]):
+    new_dish = plan.query and plan.query != saved["query"]
+    new_type = plan.filters.get("dish_type") and "dish_type" not in saved["filters"]
+    new_menu = new_cuisine and new_cuisine != saved["filters"].get("cuisine")
+    # A cuisine can narrow a taste, but dessert after chicken starts a different search.
+    changing_menu = new_menu and (saved["query"] or saved["restaurant"] or saved["same_place"]
+                                  or saved["swap"] or new_cuisine == "Desserts"
+                                  or saved["filters"].get("cuisine") == "Desserts")
+    if changing_menu or new_dish or new_type or plan.alternative:
         plan.limits = tighten(Limits.model_validate(saved["limits"]), plan.limits)
         plan.browse = True
         return False
@@ -75,6 +90,7 @@ def recall(turn: Turn, plan: Intent, cart: dict) -> bool:
 def remember(turn: Turn, plan: Intent, limits: Limits, version: int, inferred: tuple[str, ...]) -> None:
     search = {
         "query": "" if "q" in inferred else plan.query,
+        "alternative": plan.alternative,
         "filters": {k: v for k, v in plan.filters.items() if k not in inferred},
         "restaurant": plan.restaurant, "quantity": plan.quantity,
         "same_place": plan.same_place, "other": plan.other or plan.same_place, "swap": plan.swap,
@@ -116,11 +132,22 @@ def offer(turn: Turn, plan: Intent, choices: list[dict], quantity: int, limits: 
     else:
         choices = sorted(choices, key=lambda d: (family(d) in names, d["dish_id"] in ids))
     available = unique(choices, seen)
+    if not available and not plan.more and turn.previous.get("choices") and seen:
+        # A repeated preference is not a request to paginate past the last page.
+        # Reuse eligible results, never a confirmation or an outdated cart.
+        available = unique(choices, [])
+        if available:
+            best = min(available, key=lambda item: score(item, "price"))
+            available = [best, *(item for item in available if item != best)]
+            plan.opener = ("Inmein {pick} sirf {price} ka hai. Ye try karoge?" if turn.context.get("hinglish")
+                           else "Of the matching dishes, {pick} is {price}. Want to try that one?")
     if not available:
+        if turn.context.get("hinglish"):
+            raise Clarify("Saare matching options dikha diye. Ab kya badalna chahoge?")
         raise Clarify("You’ve seen all the different dishes that match. Which preference would you like to change?")
     options = available[:3]
     repeated = bool(seen)
-    seen.extend(family(d) for d in options)
+    seen.extend(family(d) for d in options if family(d) not in seen)
     turn.context["recent"] = (recent + [{"name": family(d), "id": d["dish_id"]} for d in options])[-12:]
     turn.context.update(question="choose", choices=options, quantity=quantity,
                         limits=limits.model_dump(), separate_cart=separate,
@@ -136,6 +163,8 @@ def offer(turn: Turn, plan: Intent, choices: list[dict], quantity: int, limits: 
         else:
             prompt = (f"{cart['restaurant_name']} serves {turn.context['cart_cuisine']} food. "
                       f"Here are {desc} dishes elsewhere. Your cart is unchanged.")
+        if turn.context.get("hinglish"):
+            prompt = f"{desc} ke liye ye doosre restaurants hain. {cart['restaurant_name']} ka cart waise hi hai."
     elif old:
         prompt = (f"{old['name']} ki jagah kya lena chahoge?" if turn.context.get("hinglish")
                   else f"Which dish should replace {old['name']}?")
@@ -143,15 +172,38 @@ def offer(turn: Turn, plan: Intent, choices: list[dict], quantity: int, limits: 
         hindi = turn.context.get("hinglish", False)
         opener = plan.opener
         if not opener:
-            if repeated:
-                opener = "Ek aur option hai {pick}." if hindi else "Another option is {pick}."
-            elif desc:
-                opener = (f"{desc.capitalize()} ke liye meri pick {{pick}} hai." if hindi else
-                          f"For {desc} food, I’d pick {{pick}}.")
-        prompt = recommend(options[0], quantity, hindi, opener)
+            if turn.previous.get("question") == "other_dishes":
+                opener = ("Yahin se {pick} bhi mil raha hai, {price} mein." if hindi else
+                          "You could add {pick} for {price} from the same restaurant.")
+            elif repeated:
+                opener = ("Phir {pick} kaisa rahega? Ye {price} ka hai." if hindi else
+                          "Another option is {pick} from {place} for {price}.")
+            elif plan.speech_repair:
+                opener = "Rava Upma chahiye tha? {pick} {price} ka hai." if hindi else "Did you mean {pick}? It’s {price}."
+            elif "min_spice" in plan.filters:
+                opener = ("Teekhe mein meri pick {pick} hai. Iska spice level {heat} hai." if hindi else
+                          "If you like heat, {pick} scores {heat} for spice.")
+            elif "max_spice" in plan.filters:
+                opener = ("Kam teekha chahiye toh {pick} try karo. Spice level {heat} hai." if hindi else
+                          "For something milder, try {pick}. Its spice level is {heat}.")
+            elif plan.filters.get("cuisine") == "Desserts":
+                opener = ("Meetha khane ka mann hai toh {pick} kaisa rahega?" if hindi else
+                          "How about {pick} for dessert?")
+            elif plan.filters.get("dish_type") == "nonveg":
+                opener = ("Non-veg mein {pick} try karoge? Ye {price} ka hai." if hindi else
+                          "For non-veg, try {pick} from {place} for {price}.")
+            elif plan.priority == "price":
+                opener = ("Budget ke hisaab se {pick} achha hai, {price} mein." if hindi else
+                          "For value, I’d go with {pick} at {price}.")
+        prompt = (opener if plan.alternative and "{pick}" not in opener else
+                  recommend(options[0], quantity, hindi, opener))
+        if cart.get("items") and not separate:
+            total = cart["total"] + options[0]["price"] * quantity
+            prompt += (f" Isse total ₹{total} hoga." if hindi else f" That would bring your total to ₹{total}.")
     has_more = len(available) > 3 or turn.context.get("more_menus", False)
     turn.context.update(pick=0, has_more=has_more)
-    lines = " · ".join(f"{i}. {o['name']} (₹{o['price']} each)" for i, o in enumerate(options, 1))
+    each = "per plate" if turn.context.get("hinglish") else "each"
+    lines = " · ".join(f"{i}. {o['name']} (₹{o['price']} {each})" for i, o in enumerate(options, 1))
     return turn.reply("options", f"{prompt} {lines}", options=options, option_prompt=prompt,
                       separate_cart=separate, pick_index=0 if not separate and not old else None, has_more=has_more)
 

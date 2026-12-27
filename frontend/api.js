@@ -5,8 +5,6 @@ export const session = {
   },
   set token(token) {
     sessionStorage.removeItem('twiggy.thread')
-    sessionStorage.removeItem('twiggy.ai')
-    sessionStorage.removeItem('twiggy.ai.v2')
     if (token) sessionStorage.setItem('twiggy.session', token)
     else sessionStorage.removeItem('twiggy.session')
   },

@@ -85,6 +85,7 @@ def operation[T: BaseModel](
 
 FILTERS = (
     "Apply the signed-in profile and city. q matches names, IDs or cuisine. "
+    "Use dish_type for an exact veg, egg or nonveg request. Diet sets permitted foods. "
     "Set dish_only for dish names or IDs. sort_by accepts eta, price or rating. "
     "Use under for a strict INR limit, max_price for an inclusive limit, "
     "max_eta in minutes and exclude for additional allergens."

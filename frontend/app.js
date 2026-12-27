@@ -128,10 +128,7 @@ function render() {
   if ($('#ask')) {
     $('#ask').insertAdjacentHTML(
       'afterend',
-      `<div class="chatSettings">${aiAvailable ? `<label class="aiChoice">
-      <input type="checkbox" name="useAI" ${sessionStorage.getItem('twiggy.ai.v2') === 'yes' ? 'checked' : ''}>
-      <span><b>Ask Groq</b> · Share requests and recent food choices. Omit private details.</span>
-    </label>` : ''}${languageControl()}</div>`,
+      `<div class="chatSettings">${aiAvailable ? `<span class="aiNotice">Groq may process food requests and menu choices. Leave out private details.</span>` : ''}${languageControl()}</div>`,
     )
     scrollChat()
   }
@@ -222,7 +219,7 @@ async function chat(message) {
   const body = {
     message: message.trim(),
     turn_id: 1,
-    use_ai: aiAvailable && sessionStorage.getItem('twiggy.ai.v2') === 'yes',
+    use_ai: aiAvailable,
   }
   if (last?.conversation_id) {
     body.conversation_id = last.conversation_id
@@ -463,7 +460,6 @@ document.addEventListener(
 )
 document.addEventListener('change', (e) => {
   if (e.target.id === 'voiceLanguage') setLanguage(e.target.value)
-  if (e.target.name === 'useAI') sessionStorage.setItem('twiggy.ai.v2', e.target.checked ? 'yes' : 'no')
   if (e.target.name === 'center') $('#coords').hidden = e.target.checked
 })
 document.addEventListener('submit', (e) => {

@@ -1697,25 +1697,12 @@ input[type='checkbox'] {
   }
 }
 
-.aiChoice,
+.aiNotice,
 .aiStatus {
   font-size: 12px;
   line-height: 1.45;
   color: #564870;
   font-weight: 500;
-}
-.aiChoice {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  cursor: pointer;
-  margin: 0;
-}
-.aiChoice input {
-  width: 16px;
-  height: 16px;
-  flex-shrink: 0;
-  accent-color: var(--violet);
 }
 .chatSettings {
   display: flex;
@@ -1769,7 +1756,7 @@ button[data-act='read'][aria-pressed='true'] {
     align-items: flex-start;
     gap: 6px;
   }
-  .aiChoice {
+  .aiNotice {
     font-size: 11px;
     align-items: flex-start;
   }

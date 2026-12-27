@@ -322,6 +322,7 @@ export function traces(trace, running) {
 export function turnView(turn, latest, orders) {
   const { question, reply: r } = turn
   const current = latest && !turn.invalid
+  const hindi = r.language === 'hinglish'
   const o = r.order
   const prompt = esc(r.option_prompt || 'Which of these would you like?')
   const browse = current && (r.options?.length > 1 || r.can_swap || r.separate_cart || r.has_more)
@@ -340,25 +341,25 @@ export function turnView(turn, latest, orders) {
               const row = `<span class="thumb">${photo(d.name)}</span><span>${esc(d.name)}${r.pick_index === i ? ' <em class="pick">Genie’s pick</em>' : ''}
                 <small>${esc(info.join(' · '))}</small></span><b>${money(d.price)}</b>`
               if (r.separate_cart) return `<div class="comparison">${row}</div>`
-              return `<button data-act="ask" data-msg="The ${['first', 'second', 'third'][i]} one">
+              return `<button data-act="ask" data-msg="${hindi ? ['Pehla', 'Doosra', 'Teesra'][i] : ['The first one', 'The second one', 'The third one'][i]}">
                 ${row}${icon('ChevronRight', 17)}</button>`
             })
             .join('')}</div>`
         : ''
     }
     ${browse ? `<div class="actions">
-      ${r.options?.length > 1 ? `<button class="secondary" data-act="ask" data-msg="Which one is cheapest?">Compare prices</button>
-      <button class="secondary" data-act="ask" data-msg="Which one is fastest?">Fastest delivery</button>` : ''}
+      ${r.options?.length > 1 ? `<button class="secondary" data-act="ask" data-msg="${hindi ? 'Sabse sasta kaunsa hai?' : 'Which one is cheapest?'}">Compare prices</button>
+      <button class="secondary" data-act="ask" data-msg="${hindi ? 'Kaunsa sabse jaldi aayega?' : 'Which one is fastest?'}">Fastest delivery</button>` : ''}
       ${r.separate_cart ? '<button class="secondary" data-act="ask" data-msg="Clear cart">Clear cart &amp; show options</button>' : ''}
       ${r.can_swap ? '<button class="secondary" data-act="ask" data-msg="Show swaps">Show replacements</button>' : ''}
-      ${r.has_more ? '<button class="secondary" data-act="ask" data-msg="Show more">Show more</button>' : ''}
-      ${r.can_swap || r.separate_cart ? '<button class="link" data-act="ask" data-msg="Keep my cart">Keep my cart</button>' : ''}
+      ${r.has_more ? `<button class="secondary" data-act="ask" data-msg="${hindi ? 'Kuch aur dikhao' : 'Show more'}">Show more</button>` : ''}
+      ${r.can_swap || r.separate_cart ? `<button class="link" data-act="ask" data-msg="${hindi ? 'Cart rehne do' : 'Keep my cart'}">Keep my cart</button>` : ''}
     </div>` : ''}
     ${
       current && r.preview
         ? `<div class="actions">
-      <button class="primary" data-act="ask" data-msg="Yes">${r.status === 'confirm_again' ? 'Yes, confirm again' : 'Yes, place order'} · ${money(r.preview.total)}</button>
-      <button class="secondary" data-act="ask" data-msg="No">No, keep cart</button>
+      <button class="primary" data-act="ask" data-msg="${hindi ? 'Haan' : 'Yes'}">${r.status === 'confirm_again' ? 'Yes, confirm again' : 'Yes, place order'} · ${money(r.preview.total)}</button>
+      <button class="secondary" data-act="ask" data-msg="${hindi ? 'Nahi' : 'No'}">No, keep cart</button>
       <span class="quiet">Simulation · No charge</span></div>`
         : ''
     }
