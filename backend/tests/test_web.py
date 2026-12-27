@@ -15,7 +15,7 @@ class WebTests(TestCase):
         page = client.get("/")
         self.assertEqual(page.status_code, 200)
         self.assertIn("frame-ancestors 'none'", page.headers["content-security-policy"])
-        for path in ("app.js", "api.js", "views.js", "styles.css", "assets/genie.webp"):
+        for path in ("app.js", "api.js", "views.js", "voice.js", "styles.css", "assets/genie.webp"):
             self.assertEqual(client.get("/static/" + path).status_code, 200)
         self.assertEqual(WEB.name, "frontend")
         for path in ("app/main.py", "backend/app/main.py", ".env", "render.yaml", "requirements.txt"):

@@ -1,3 +1,4 @@
+import { dictate, languageControl, readReply, setLanguage, stopVoice } from './voice.js'
 import { api, session, stream } from './api.js'
 import {
   active,
@@ -31,8 +32,7 @@ let aiAvailable = false
 let page = 'home',
   query = {},
   busy = false,
-  timer,
-  recording
+  timer
 let thread = JSON.parse(sessionStorage.getItem(threadKey) || '[]')
 const latest = () => thread.at(-1)
 const save = () => sessionStorage.setItem(threadKey, JSON.stringify(thread.slice(-20)))
@@ -111,6 +111,7 @@ function sidebar() {
 }
 
 function render() {
+  stopVoice()
   header()
   sidebar()
   if (page === 'explore') content.innerHTML = explore(hits, query, menu)
@@ -124,13 +125,13 @@ function render() {
       ${composer(true)}</section>`
     scrollChat()
   }
-  if (aiAvailable && $('#ask')) {
+  if ($('#ask')) {
     $('#ask').insertAdjacentHTML(
       'afterend',
-      `<label class="aiChoice">
-      <input type="checkbox" name="useAI" ${sessionStorage.getItem('twiggy.ai') === 'yes' ? 'checked' : ''}>
-      <span><b>AI suggestions</b> · Share food requests with Groq. Leave out private details.</span>
-    </label>`,
+      `<div class="chatSettings">${aiAvailable ? `<label class="aiChoice">
+      <input type="checkbox" name="useAI" ${sessionStorage.getItem('twiggy.ai.v2') === 'yes' ? 'checked' : ''}>
+      <span><b>Ask Groq</b> · Share requests and recent food choices. Omit private details.</span>
+    </label>` : ''}${languageControl()}</div>`,
     )
     scrollChat()
   }
@@ -138,7 +139,13 @@ function render() {
 
 function scrollChat() {
   const log = $('#history')
-  if (log) log.scrollTop = log.scrollHeight
+  if (!log) return
+  log.scrollTop = log.scrollHeight
+  const current = log.querySelector('.answer:last-child')
+  if (current?.querySelector('.options')) {
+    const offset = current.getBoundingClientRect().top - log.getBoundingClientRect().top
+    if (offset < 0) log.scrollTop += offset - 8
+  }
 }
 
 function route() {
@@ -164,7 +171,7 @@ async function navigate() {
 }
 
 function resetChat() {
-  window.speechSynthesis?.cancel()
+  stopVoice()
   thread = []
   save()
 }
@@ -207,8 +214,7 @@ async function search(data) {
 
 async function chat(message) {
   if (!message.trim()) return
-  window.speechSynthesis?.cancel()
-  recording?.abort()
+  stopVoice()
   panel.close()
   page = 'home'
   history.replaceState(null, '', '#home')
@@ -216,7 +222,7 @@ async function chat(message) {
   const body = {
     message: message.trim(),
     turn_id: 1,
-    use_ai: aiAvailable && sessionStorage.getItem('twiggy.ai') === 'yes',
+    use_ai: aiAvailable && sessionStorage.getItem('twiggy.ai.v2') === 'yes',
   }
   if (last?.conversation_id) {
     body.conversation_id = last.conversation_id
@@ -366,46 +372,13 @@ async function account(form) {
   location.reload()
 }
 
-function readReply() {
-  const voice = window.speechSynthesis
-  if (voice.speaking) return voice.cancel()
-  if (recording) recording.abort()
-  const sentence = new SpeechSynthesisUtterance(latest().reply.message)
-  sentence.lang = 'en-IN'
-  sentence.onerror = (event) => {
-    if (!['interrupted', 'canceled'].includes(event.error)) notice('No voice available in this browser.')
-  }
-  voice.speak(sentence)
-}
-
-function dictate() {
-  window.speechSynthesis?.cancel()
-  if (recording) return recording.stop()
-  const input = $('#ask input')
-  const mic = $('[data-act="listen"]')
-  const speech = new (window.SpeechRecognition || window.webkitSpeechRecognition)()
-  speech.lang = 'en-IN'
-  speech.onresult = (e) => {
-    input.value = e.results[0][0].transcript.slice(0, 500)
-    input.focus()
-  }
-  speech.onend = () => {
-    recording = null
-    mic.classList.remove('recording')
-  }
-  speech.onerror = () => notice('Voice input unavailable. Type your request instead.')
-  speech.start()
-  recording = speech
-  mic.classList.add('recording')
-}
-
 const actions = {
   retry: start,
   close: () => panel.close(),
   cart: () => modal(cartView(cart, true), 'drawer'),
   ask: (d) => chat(d.msg),
-  listen: dictate,
-  read: readReply,
+  listen: () => dictate(notice),
+  read: () => readReply(latest().reply, notice),
   new: () => {
     resetChat()
     render()
@@ -489,13 +462,14 @@ document.addEventListener(
   true,
 )
 document.addEventListener('change', (e) => {
-  if (e.target.name === 'useAI') sessionStorage.setItem('twiggy.ai', e.target.checked ? 'yes' : 'no')
+  if (e.target.id === 'voiceLanguage') setLanguage(e.target.value)
+  if (e.target.name === 'useAI') sessionStorage.setItem('twiggy.ai.v2', e.target.checked ? 'yes' : 'no')
   if (e.target.name === 'center') $('#coords').hidden = e.target.checked
 })
 document.addEventListener('submit', (e) => {
   e.preventDefault()
   const form = e.target
-  if (form.id === 'ask') run(() => chat(form.elements.message.value))
+  if (form.id === 'ask' && !form.elements.message.readOnly) run(() => chat(form.elements.message.value))
   if (form.id === 'profile') run(() => account(form))
   if (form.id === 'search')
     run(async () => {

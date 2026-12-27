@@ -70,3 +70,21 @@ class GenieLanguageTests(TestCase):
                 self.assertFalse(plan.restaurant or plan.query)
         self.assertEqual(parse("order from Spice House 7").restaurant, "spice house 7")
         self.assertEqual(parse("order dosa from R085").restaurant, "R085")
+
+    def test_roman_hindi_and_dictation_preserve_safety_limits(self):
+        for phrase in ("Bhai 300 rupaye ke andar kuch teekha dikhao bina moongfali",
+                       "मुझे ३०० रुपये के अंदर कुछ तीखा दिखाओ बिना मूंगफली"):
+            p = parse(phrase)
+            self.assertEqual(p.limits.max_total, 300)
+            self.assertEqual(p.filters, {"min_spice": 4})
+            self.assertEqual(p.limits.exclude, ["peanut"])
+        p = parse("kuch kam teekha dikhao, 350 se kam, peanut aur soy ke bina")
+        self.assertEqual(p.limits.exclude, ["peanut", "soy"])
+        self.assertEqual(p.limits.under, 350)
+        self.assertEqual(p.filters, {"max_spice": 2})
+        self.assertEqual(parse("mujhe do dosa chahiye").quantity, 2)
+        self.assertEqual(parse("teen kar do").quantity, 3)
+        with self.assertRaises(Clarify):
+            parse("bina sesame wala dosa")
+        self.assertNotIn(normalize("haan par ruko"), APPROVALS)
+        self.assertNotIn(normalize("हाँ लेकिन रुको"), APPROVALS)

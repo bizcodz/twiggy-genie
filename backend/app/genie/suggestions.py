@@ -3,6 +3,7 @@
 import re
 
 from ..cart_rules import Limits, tighten
+from .advice import recommend, score
 from .client import Tools
 from .language import Clarify, Intent
 from .state import Reply, Turn
@@ -25,6 +26,7 @@ def restore(plan: Intent, saved: dict) -> None:
     plan.other = saved["other"] if plan.more else (plan.other or saved["other"])
     plan.swap |= saved["swap"]
     plan.target = plan.target or saved["target"]
+    plan.priority = plan.priority or saved.get("priority", "")
     plan.browse = True
 
 
@@ -76,7 +78,7 @@ def remember(turn: Turn, plan: Intent, limits: Limits, version: int, inferred: t
         "filters": {k: v for k, v in plan.filters.items() if k not in inferred},
         "restaurant": plan.restaurant, "quantity": plan.quantity,
         "same_place": plan.same_place, "other": plan.other or plan.same_place, "swap": plan.swap,
-        "target": plan.target, "limits": limits.model_dump(),
+        "target": plan.target, "limits": limits.model_dump(), "priority": plan.priority,
     }
     prev = turn.previous
     same_cart = prev.get("version") == version
@@ -109,7 +111,10 @@ def offer(turn: Turn, plan: Intent, choices: list[dict], quantity: int, limits: 
     # After a refinement, prefer a newly eligible dish over another size of the same dish.
     names = {i["name"] for i in recent}
     ids = {i["id"] for i in recent}
-    choices = sorted(choices, key=lambda d: (family(d) in names, d["dish_id"] in ids))
+    if plan.priority:
+        choices = sorted(choices, key=lambda d: score(d, plan.priority))
+    else:
+        choices = sorted(choices, key=lambda d: (family(d) in names, d["dish_id"] in ids))
     available = unique(choices, seen)
     if not available:
         raise Clarify("You’ve seen all the different dishes that match. Which preference would you like to change?")
@@ -132,14 +137,23 @@ def offer(turn: Turn, plan: Intent, choices: list[dict], quantity: int, limits: 
             prompt = (f"{cart['restaurant_name']} serves {turn.context['cart_cuisine']} food. "
                       f"Here are {desc} dishes elsewhere. Your cart is unchanged.")
     elif old:
-        prompt = f"Which dish should replace {old['name']}?"
-    elif desc:
-        prompt = f"Here are {'more ' if repeated else ''}{desc} options. Which would you like?"
+        prompt = (f"{old['name']} ki jagah kya lena chahoge?" if turn.context.get("hinglish")
+                  else f"Which dish should replace {old['name']}?")
     else:
-        prompt = "Which of these would you like?" if len(options) > 1 else "I found one match. Would you like to try it?"
+        hindi = turn.context.get("hinglish", False)
+        opener = plan.opener
+        if not opener:
+            if repeated:
+                opener = "Ek aur option hai {pick}." if hindi else "Another option is {pick}."
+            elif desc:
+                opener = (f"{desc.capitalize()} ke liye meri pick {{pick}} hai." if hindi else
+                          f"For {desc} food, I’d pick {{pick}}.")
+        prompt = recommend(options[0], quantity, hindi, opener)
+    has_more = len(available) > 3 or turn.context.get("more_menus", False)
+    turn.context.update(pick=0, has_more=has_more)
     lines = " · ".join(f"{i}. {o['name']} (₹{o['price']} each)" for i, o in enumerate(options, 1))
     return turn.reply("options", f"{prompt} {lines}", options=options, option_prompt=prompt,
-                      separate_cart=separate, has_more=len(available) > 3 or turn.context.get("more_menus", False))
+                      separate_cart=separate, pick_index=0 if not separate and not old else None, has_more=has_more)
 
 
 def with_place(item: dict, place: dict) -> dict:

@@ -10,7 +10,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from ..models import Conversation, OrderConfirmation, User, UserSession
+from ..models import Conversation, Order, OrderItem, OrderConfirmation, User, UserSession
 
 
 class Message(BaseModel):
@@ -28,13 +28,14 @@ class Reply(BaseModel):
     planner: AIStatus = "local"
     conversation_id: UUID
     turn_id: int
-    status: Literal["clarify", "options", "preview", "confirm_again", "cart",
+    status: Literal["chat", "clarify", "options", "preview", "confirm_again", "cart",
                     "declined", "order", "blocked", "error"]
     message: str
     cart: dict | None = None
     preview: dict | None = None
     order: dict | None = None
     options: list[dict] = Field(default_factory=list)
+    pick_index: int | None = None
     option_prompt: str = ""
     separate_cart: bool = False
     can_swap: bool = False
@@ -56,6 +57,8 @@ class Turn:
     confirmation: UUID | None = None
     cart: dict | None = None
 
+    usual: tuple[str, str] | None = None
+
     def reply(self, status, message, **extra) -> Reply:
         return Reply(
             conversation_id=self.id, turn_id=self.number, status=status,
@@ -70,6 +73,14 @@ def locked(db: Session, chat_id: UUID, session_id: UUID) -> Conversation:
     if chat is None:
         raise HTTPException(404, "Conversation not found")
     return chat
+
+
+def wants_usual(text: str) -> bool:
+    return text.lower().strip(" .!?") in {
+        "my usual", "the usual", "order my usual", "what's my usual", "get me my usual",
+        "what did i order last time", "same as last time", "last order again", "mera usual",
+        "pichli baar wala", "wahi dobara",
+    }
 
 
 def reserve(db: Session, identity: tuple[User, UserSession], body: Message) -> Turn:
@@ -90,6 +101,17 @@ def reserve(db: Session, identity: tuple[User, UserSession], body: Message) -> T
 
     turn = Turn(chat.id, body.turn_id, session.id, user.budget_paise // 100,
                 chat.context, chat.pending_confirmation_id)
+    if wants_usual(body.message):
+        # Only a reference to the most recent delivered dish. Re-read live terms via MCP.
+        last_item = db.execute(
+            select(Order.restaurant_id, OrderItem.dish_id)
+            .join(OrderItem, OrderItem.order_id == Order.id)
+            .where(Order.user_id == user.id, Order.status == "DELIVERED")
+            .order_by(Order.placed_at.desc(), Order.id.desc(), OrderItem.quantity.desc(),
+                      OrderItem.dish_id).limit(1)
+        ).first()
+        if last_item:
+            turn.usual = (last_item.restaurant_id, last_item.dish_id)
     if last := chat.context.get("order_id"):
         turn.context["order_id"] = last
     # Never hold this row lock across an MCP call. A cart edit can invalidate

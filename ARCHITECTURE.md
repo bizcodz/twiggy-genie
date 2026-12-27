@@ -1,6 +1,6 @@
 # Twiggy Genie architecture
 
-**Phase 9 · 27 December 2026**
+**Phase 10 · 27 December 2026**
 
 The FastAPI commerce API, PostgreSQL schema, seed importer, simulator, MCP transport and Genie API are implemented. FastAPI serves the browser client and the same-origin APIs. The Singapore Render service uses Neon PostgreSQL. The [evaluation section](README.md#official-v1-intent-evaluations) records the application version, test modes, limits and results.
 
@@ -13,7 +13,7 @@ flowchart TD
     Web["Genie web chat"] -->|Messages| Agent["Genie agent"]
     Web -->|Menu, cart and order updates| REST
     Agent -->|Opt-in food request| Groq["Groq preference planner"]
-    Groq -->|Validated search filters| Agent
+    Groq -->|Search plan and wording| Agent
     Agent -->|User session| MCP["MCP at /mcp"]
     Client["External assistant"] -->|Bearer token| MCP
     MCP --> Core["Commerce services"]
@@ -36,13 +36,17 @@ The browser fetches draft picks from `GET /api/restaurants/picks` using the exis
 
 The chat endpoint authenticates each message and accepts a message, optional conversation ID, sequential turn number and an optional strict `use_ai` boolean. The user session comes from the bearer. An in-process HTTP transport connects the official MCP client to the exact same `/mcp` route as external clients. It uses a fixed local origin, never a host provided by the user. Genie reads the authenticated budget and maintains conversation state in PostgreSQL. It uses tools for every catalogue lookup, cart operation and checkout action.
 
-The optional Groq planner in `backend/app/genie/llm.py` accepts the current message after local command handling. The browser offers this option when a server key is configured. It defaults off and resets at account changes. Sensitive input heuristics are best effort. A seven-second deadline and a per-process request budget limit the cost of provider failures. Switching workers or restarting resets this budget.
+The optional Groq planner in `backend/app/genie/llm.py` receives the current request and a bounded summary from an AI-enabled turn on the same cart version. The summary contains cuisine and spice filters, known dish terms, a question flag, language and up to three numbered options with numeric menu facts. It excludes raw conversation text, restaurant names, descriptions, order history, credentials and profile fields. Consent defaults off and resets on account changes. Sensitive input heuristics are best effort.
 
-Groq returns a strict JSON search plan. Python validates fields, the catalogue vocabulary, positive limits and allowed allergens. Explicit local filters take precedence and extra limits can only tighten them. Model-assisted searches pause at a question or a versioned menu selection, including when local search takes over. A separately selected option still goes through cart validation, preview and explicit approval. Generated prose, prices, IDs and checkout commands have no role in this interface. Tool cards show only MCP operations. The planner label is separate.
+Each eligible turn can call Groq once. The structured plan may prioritize price, rating or speed, identify a numbered option for comparison and provide short wording with placeholders. The server injects the actual dish, price, spice, ETA and rating. The wording filter rejects many unsafe claims and malformed placeholders but is not a proof of truth. No model text is executed or treated as approval. A comparison can highlight an option but only a user selection can add it for review. Changed cart versions invalidate old choices. Simpler comparisons run locally.
+
+A seven-second deadline, rolling per-process limits of three requests per minute and 60 per day, and a cooldown on rate limiting protect the demo budget. Restarts reset these counters. A shared limiter would be needed for multiple workers. There is no provider retry loop.
+
+For “my usual”, the reservation transaction reads one dish reference from this user’s most recent delivered order, prioritizing quantity and then dish ID. This shortcut uses the last delivery as a preference signal. Only the reference is used to retrieve current eligibility, price and ETA through MCP. Genie offers one serving and waits for selection. No schema change is required.
 
 When a broad request has a recognized local preference and the model adds an unavailable dish or cuisine, Genie can retry an empty search once. Only the inferred search fields can be dropped. Explicit filters and all combined safety limits still apply. The response remains a list of choices. Exact restaurant requests and additions stay scoped to their restaurant. The client can compare other menus in read-only mode.
 
-Genie combines follow-ups on the server in `backend/app/genie/suggestions.py`. Conversation JSON holds structured search fields, a cart version, the displayed choices and recent dish identifiers and names. Neither cart data nor previous messages are sent to Groq. A recognized cuisine or taste is enough to browse even if the model asks another question. In a continuing search, a new taste replaces the old spice filter and preserves the cuisine. Price, diet, allergen and ETA limits tighten. Repeated searches skip previously shown dish names, grouping portion variants together.
+Genie combines follow-ups on the server in `backend/app/genie/suggestions.py`. Conversation JSON holds structured search fields, a cart version, the displayed choices and recent dish identifiers and names. The optional planner receives only the limited food context described above. A recognized cuisine or taste is enough to browse even if the model asks another question. In a continuing search, a new taste replaces the old spice filter and preserves the cuisine. Price, diet, allergen and ETA limits tighten. Repeated searches skip previously shown dish names, grouping portion variants together.
 
 For a nonempty cart, Genie reads the actual restaurant menu before comparing its cuisine. This avoids treating a cuisine mismatch as an unknown restaurant. It distinguishes the per-order limit from the remaining allowance for additions. Other restaurants can appear in a comparison, but a numbered choice cannot replace the current cart. An explicit clear checks the version and clears through MCP. A second read refreshes choices before the user selects a dish. If the read fails, the authorized clear has already happened. A standalone yes to a replacement suggestion only opens the list and carries no checkout authority.
 

@@ -12,6 +12,8 @@ class Filters(BaseModel):
     model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
 
     q: str | None = Field(default=None, min_length=1, max_length=100)
+    dish_only: bool = False
+    sort_by: Literal["eta", "price", "rating"] = "eta"
     cuisine: str | None = Field(default=None, min_length=1, max_length=60)
     diet: Diet | None = None
     exclude: list[Allergen] = Field(default_factory=list)
@@ -131,9 +133,10 @@ def _menus(db: Session, user: User, filters: Filters, restaurant_id=None) -> lis
     query = (filters.q or "").casefold()
     for dish in dishes:
         menu = menus[dish.restaurant_id]
-        if query and not any(query in value.casefold() for value in (
-            dish.id, dish.name, menu.restaurant_id, menu.name, menu.cuisine
-        )):
+        fields = (dish.id, dish.name)
+        if not filters.dish_only:
+            fields += (menu.restaurant_id, menu.name, menu.cuisine)
+        if query and not any(query in value.casefold() for value in fields):
             continue
         if not can_eat(user, dish, diet=filters.diet, exclude=filters.exclude):
             continue
@@ -152,11 +155,15 @@ def _menus(db: Session, user: User, filters: Filters, restaurant_id=None) -> lis
         }))
 
     for menu in menus.values():
-        menu.items.sort(key=_rank)
+        menu.items.sort(key=lambda item: _rank(item, filters.sort_by))
     return list(menus.values())
 
 
-def _rank(item: DishMatch):
+def _rank(item: DishMatch, sort_by: str = "eta"):
+    if sort_by == "price":
+        return item.price, *_rank(item)
+    if sort_by == "rating":
+        return -item.rating, *_rank(item)
     return (item.eta_minutes if item.eta_minutes is not None else float("inf"),
             -item.rating, item.price, item.dish_id)
 
@@ -170,7 +177,7 @@ def search_restaurants(db: Session, user: User, filters: Filters) -> list[Search
                 matching_count=len(menu.items),
                 best_match=menu.items[0],
             ))
-    return sorted(hits, key=lambda hit: _rank(hit.best_match))
+    return sorted(hits, key=lambda hit: _rank(hit.best_match, filters.sort_by))
 
 
 def get_menu(db: Session, user: User, restaurant_id: str, filters: Filters) -> Menu:

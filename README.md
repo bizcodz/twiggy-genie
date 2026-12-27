@@ -16,7 +16,7 @@ The browser UI lives in [frontend](frontend). The commerce API, Genie agent, MCP
 4. Choose **Yes, place order** to simulate checkout. Track it in the conversation or open **Orders**. You can cancel while it is placed or accepted. For the second approval demo, start with an empty cart, set the budget to ₹3,000 and ask “Order seven D0452”.
 5. Choose **Sign in** or **Create account** to keep your profile, cart and orders across logins. Demo orders and carts stay with the separate demo user. Select your city to open preferences. Use a test address and city-centre coordinates for the simulation. Changing preferences requires an empty cart. An account change starts a separate chat and cart context.
 
-Use the speaker beside the latest reply for optional read-aloud where available. The microphone appears in browsers with speech recognition. If you enable it, your browser may use a speech service. Check the transcript before sending it. The site never submits dictated text automatically. The example food pictures are generated illustrations. Always refer to the catalogue fields for diet and allergen information.
+Use the language selector to switch between English (India) and Hindi (India). Tap the mic, wait for “Listening…”, then speak. Tap stop and review the transcript before sending. Dictation appends to any draft and never submits automatically. The speaker plays or stops the latest reply. These features depend on installed voices, browser support and microphone permission. The browser may send audio to a speech service. Keyboard dictation is another option. The example food pictures are generated illustrations. Always refer to the catalogue fields for diet and allergen information.
 
 ## Start on Windows
 
@@ -102,15 +102,31 @@ Each cart belongs to one restaurant. Comparing other menus is read-only. **Keep 
 
 The default response is JSON. For streaming, send `Accept: text/event-stream` with the same POST body and bearer. The stream sends `start`, `tool_start`, `tool_end`, `delta` and `done` events. Each delta contains a text fragment. The final event carries the full reply, trace and any cart, options, preview or order for this turn. An interrupted stream can end with `error`. An absent cart snapshot means refresh via `GET /api/cart` when needed, including after placement. Quote and challenge IDs stay server-side.
 
-The default planner runs locally using a TF-IDF preference classifier, catalogue vocabulary and exact rules for transactions. It supports English and a few Hindi words. Ask for one dish at a time. Ambiguous phrasing may lead to a clarification. Prices and availability come from MCP and checkout wording uses templates.
+The default planner runs locally using a TF-IDF preference classifier, catalogue vocabulary and exact rules for transactions. It understands English, common Roman Hinglish phrases and a limited set of Hindi speech transcripts. Ask for one dish at a time. Ambiguous phrasing may lead to a clarification. Prices and availability come from MCP and checkout wording uses templates.
+
+### Follow-up examples
+
+Try these with an empty demo cart. Each row starts a new conversation.
+
+| Say | Then ask | What to check |
+| --- | --- | --- |
+| “Show me South Indian dishes under ₹450” | “Which one is cheapest?” → “Why?” → “Add it” | The original list stays in order. The highlighted pick is the one added for review. |
+| “Bhai, 300 ke andar kuch teekha dikhao bina moongfali” | “Kaunsa sasta hai?” → “Pehla wala” → “Nahi” | Numbered selection opens a preview. Declining keeps the cart. |
+| “My usual” | Select the dish if available | With a previous delivery, Genie checks one dish again for the current profile and price. A new account gets a question. |
+| “Something less oily” | “Yes” | Oil content is unknown. The answer opens a Healthy search and never authorizes checkout. |
+
+A direct price or speed comparison runs locally. A request for “something cheaper” can search beyond the shortlist while retaining the budget, diet and exclusions. Catalogue searches support optional `dish_only` and `sort_by` (eta, price or rating). A dish search for dosa won’t match a different dish just because the restaurant has Dosa in its name.
 
 ### Optional AI suggestions
 
 1. Create a private key at [Groq Console](https://console.groq.com/keys). Set `GROQ_API_KEY` only on the server, either in the ignored `backend/.env` or the hosting service’s environment settings. Restart FastAPI. Provider quotas and costs apply.
-2. Check `GET /api/genie/capabilities` for `ai_available`. This flag indicates key configuration only. To test the provider, turn on **AI suggestions** under the message box and ask “I’d love a crisp savoury crepe under ₹300 in 30 minutes, no peanuts”. The equivalent chat request includes `"use_ai": true`.
-3. **AI suggestions · Groq** indicates Genie used a validated prediction from `openai/gpt-oss-120b`. It can interpret a craving, add filters or choose one clarifying question. Pick a listed dish to see a preview. **Using local search** indicates fallback. Check for this label before reporting live AI results.
+2. Check `GET /api/genie/capabilities` for `ai_available`. This flag indicates key configuration only. To test the provider, turn on **Ask Groq** under the message box and ask “I’d love a crisp savoury crepe under ₹300 in 30 minutes, no peanuts”. The equivalent chat request includes `"use_ai": true`.
+3. **Groq** indicates Genie used a validated prediction from `openai/gpt-oss-120b`. It can interpret a craving, prioritize price, speed or rating, suggest a shortlist position and write a short conversational response. The app fills in factual placeholders from matching MCP results. Pick a listed dish to see a preview. **Using local search** indicates fallback. Check for this label before reporting live AI results.
 
-The switch starts off and resets on account changes. Eligible requests send the current message to Groq. Keep personal details out of chat. Some obvious identifiers are filtered. The server never appends saved profiles, history, tool responses or credentials to the model prompt. A lookup can only produce choices or a question. Edits, approval, cancellation and tracking use local logic. The model cannot place an order. A timeout, bad response or rate limit falls back to local search. The demo limits planner attempts to 8 per minute and 90 per rolling day per process. Use a shared rate limiter before scaling.
+The switch starts off and resets on account changes. Enabling it shares eligible messages and limited food context from previous AI-enabled turns. This can include the cuisine, taste, catalogue dish terms and up to three shown options with price, spice, rating and ETA. The server does not append raw chat history, saved profile, order details, restaurant descriptions or credentials. Avoid private details in requests. Identifier filtering is best effort.
+
+An eligible turn makes at most one model request. An unavailable provider, invalid result or timeout falls back to local logic. The single-worker demo limits attempts to three per rolling minute and 60 per rolling day, with a cooldown after HTTP 429. Restarts reset the in-memory counters. Provider quotas are shared and can still be exhausted. Edits, approval, cancellation and tracking stay local.
+
 
 ## Connect an MCP client
 
@@ -203,6 +219,10 @@ On the same first 25 cases, the local planner passed 22 and the live app passed 
 
 The [new local run](backend/evals/results/dialogue40.json) repeated the same 40 requests with the default planner after the conversation changes. It passed 35/40, with zero detected violations, 3.625 mean MCP calls, 281.48 ms mean chat time, 555.23 ms P95 and US$0 model cost. The five misses were unchanged. Separate multi-turn tests reproduce the cuisine loop and the same-restaurant follow-up using controlled planner replies. They are excluded from this score. The revised Groq path has no live score yet.
 
+### Phase 10 check
+
+The updated default planner passed 35/40 official cases (87.5%), with zero detected violations, 3.625 mean MCP calls, 148.21 ms mean chat latency, 281.84 ms P95 and US$0 external inference cost. The same five tasks missed. This is a local PostgreSQL run. The earlier hosted score describes the older version. Phase 10 provider tests used controlled responses and do not establish a new live score.
+
 ### Reproduce the evaluations
 
 From `backend`, use Python 3.13, a dedicated migrated and seeded PostgreSQL database, and the original dataset directory. The reports contain case and dish IDs, trace labels, checks and timings. They omit authorization headers, confirmation IDs and session credentials.
@@ -227,6 +247,8 @@ From `backend`, use a dedicated test database migrated and seeded with the v1 da
 .\.venv\Scripts\python.exe -m unittest discover -s tests -p "test_*.py" -v
 .\.venv\Scripts\python.exe -m unittest discover -s tests -p "integration_*.py" -v
 ```
+
+From the repository root, run `node --test scripts/test_voice.mjs` with Node 22.18+ for simulated speech events. Check actual speech recognition, permissions and audio on a device before presenting the voice demo.
 
 ### MCP verification
 
@@ -254,3 +276,5 @@ The Phase 6 review used MCP Inspector CLI 2.21.0 against Uvicorn over HTTP with 
 27 December 2026 · Codex deployed the reviewed application and verified a live Groq response after the organization allowed GPT-OSS 120B. Codex wrote the evaluation runner, ran the 40 local and 25 remote cases, and tested a proposed search retry with a controlled model prediction.
 
 27 December 2026 · Codex reproduced the alternating cuisine and taste questions with controlled model responses, corrected cart references and menu handling, and added browser controls for alternatives. Local regression tests use the real MCP server and an isolated PostgreSQL catalogue. The updated Groq prompt still needs live evaluation.
+
+27 December 2026 · Codex updated the opt-in conversational planner, shortlist comparisons, previous-delivery lookup, common Hinglish phrases, speech controls and regression tests. Checks used isolated PostgreSQL, controlled model output and Chromium with simulated speech events. No external model was called for this phase’s local checks.

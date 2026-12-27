@@ -324,20 +324,20 @@ export function turnView(turn, latest, orders) {
   const current = latest && !turn.invalid
   const o = r.order
   const prompt = esc(r.option_prompt || 'Which of these would you like?')
-  const browse = current && (r.can_swap || r.separate_cart || r.has_more)
+  const browse = current && (r.options?.length > 1 || r.can_swap || r.separate_cart || r.has_more)
   return `<div class="question">${esc(question)}</div><article class="answer">
     <div class="by"><img src="${assets}mark.svg" alt=""> Genie
-      ${r.planner === 'groq' ? '<small class="aiStatus">AI suggestions · Groq</small>' : r.planner === 'fallback' ? '<small class="aiStatus">Using local search</small>' : ''}
-      ${latest && r.message && window.speechSynthesis ? btn('read', 'Volume2', 'Read or stop the latest reply') : ''}
+      ${r.planner === 'groq' ? '<small class="aiStatus">Groq</small>' : r.planner === 'fallback' ? '<small class="aiStatus">Using local search</small>' : ''}
+      ${latest && r.message && window.speechSynthesis && window.SpeechSynthesisUtterance ? btn('read', 'Volume2', 'Read or stop the latest reply') : ''}
     </div>
     <div class="tools">${traces(r.trace, turn.running)}</div>
-    <div class="reply">${current && r.options?.length ? prompt : esc(r.message)}</div>
+    <div class="reply">${r.options?.length && r.option_prompt ? prompt : esc(r.message)}</div>
     ${
       current && r.options?.length
         ? `<div class="options">${r.options
             .map((d, i) => {
-              const info = [d.restaurant_name, d.eta_minutes && d.eta_minutes + ' min'].filter(Boolean)
-              const row = `<span class="thumb">${photo(d.name)}</span><span>${esc(d.name)}
+              const info = [d.restaurant_name, d.eta_minutes && d.eta_minutes + ' min', 'Spice ' + d.spice_level + '/5', d.rating + '★'].filter(Boolean)
+              const row = `<span class="thumb">${photo(d.name)}</span><span>${esc(d.name)}${r.pick_index === i ? ' <em class="pick">Genie’s pick</em>' : ''}
                 <small>${esc(info.join(' · '))}</small></span><b>${money(d.price)}</b>`
               if (r.separate_cart) return `<div class="comparison">${row}</div>`
               return `<button data-act="ask" data-msg="The ${['first', 'second', 'third'][i]} one">
@@ -347,6 +347,8 @@ export function turnView(turn, latest, orders) {
         : ''
     }
     ${browse ? `<div class="actions">
+      ${r.options?.length > 1 ? `<button class="secondary" data-act="ask" data-msg="Which one is cheapest?">Compare prices</button>
+      <button class="secondary" data-act="ask" data-msg="Which one is fastest?">Fastest delivery</button>` : ''}
       ${r.separate_cart ? '<button class="secondary" data-act="ask" data-msg="Clear cart">Clear cart &amp; show options</button>' : ''}
       ${r.can_swap ? '<button class="secondary" data-act="ask" data-msg="Show swaps">Show replacements</button>' : ''}
       ${r.has_more ? '<button class="secondary" data-act="ask" data-msg="Show more">Show more</button>' : ''}

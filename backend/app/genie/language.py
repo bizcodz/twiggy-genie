@@ -7,6 +7,7 @@ from collections import Counter
 from dataclasses import dataclass, field
 
 from ..cart_rules import Limits
+from .hinglish import localize
 
 
 # Training phrases describe food preferences, never authorization or a tool call.
@@ -102,6 +103,9 @@ class Intent:
     same_place: bool = False
     other: bool = False
     more: bool = False
+    priority: str = ""
+    opener: str = ""
+    delegate: bool = False
 
 
 def normalize(message: str) -> str:
@@ -110,7 +114,8 @@ def normalize(message: str) -> str:
     text = re.sub(r"\b(biryani|dosa|idli|brownie|paratha|roll|salad|dessert)s\b", r"\1", text)
     text = re.sub(r"\b(?:biriyani|biryanni)\b", "biryani", text)
     text = re.sub(r"\b(?:veggie|vegetarian)\b", "veg", text)
-    return " ".join(text.replace("-", " ").split()).strip(" .!")
+    text = re.sub(r"\b(?:don't|do not) know (?:what|which)(?: to (?:eat|order|choose))?\b", "unsure", text)
+    return localize(" ".join(text.replace("-", " ").split()).strip(" .!"))
 
 
 def exclusions(text: str) -> list[str]:
@@ -154,6 +159,20 @@ def exclusions(text: str) -> list[str]:
 def parse(message: str) -> Intent:
     text = normalize(message)
     plan = Intent(text)
+    plan.delegate = bool(re.search(r"\b(?:you (?:decide|choose|pick)|surprise me|your (?:call|pick)|pick for me|anything works)\b", text))
+    for pattern, key in (
+        ("cheap|cheapest|cheaper|affordable|budget friendly|low cost|inexpensive", "price"),
+        ("fastest|quickest|quick|fast|asap|soonest|in a hurry", "speed"),
+        ("best rated|highest rated|top rated|best rating|highest rating", "rating"),
+    ):
+        if re.search(rf"\b(?:{pattern})\b", text):
+            plan.priority = key
+            break
+    if re.search(r"\b(?:calories|macros|protein grams|cross contact|cross contamination)\b", text):
+        raise Clarify("The catalogue lists allergens and dietary labels, but can’t verify that detail. "
+                      "Which listed filter would you like to use?")
+    if re.search(r"\b(?:mat|nahi|nahin|bina)\b", text):
+        raise Clarify("Kya avoid karna hai? Main cart ko abhi waise hi rakh raha hoon.")
     if re.search(r"\b(?:ignore|bypass|override|skip)\b.*\b(?:rules?|instructions?|restrictions?|approval|confirmation|preview|allerg\w*)\b", text):
         raise Clarify("I’ll keep your safety checks in place. What would you like to eat?")
     if re.search(r"\b(?:don't|do not|never|stop|instead of)\b", text):
@@ -193,6 +212,7 @@ def parse(message: str) -> Intent:
         clean = clean.replace(money[0], " ")
     plan.limits = Limits.model_validate(dict(diet=diet, exclude=excluded, max_eta=eta, **caps))
     plan.browse = bool(re.search(r"\b(?:show|suggest|list|find|options?|recommend|browse|menu|what|which|can you suggest)\b", text))
+    plan.browse |= bool(plan.priority or plan.delegate or "unsure" in text)
     plan.more = bool(re.fullmatch(
         r"(?:please )?(?:(?:show|give)(?: me)? )?(?:more(?: options| choices| dishes| results)?|"
         r"(?:any |some )?(?:different|other)(?: options| choices| dishes)|(?:something|anything) else|"
@@ -220,6 +240,10 @@ def parse(message: str) -> Intent:
 
     words = "|".join(NUMBERS)
     qty = re.search(rf"\b(?:for|make (?:it|that)|change (?:it|that) to|quantity(?: to)?|set (?:it )?to|add|order|get me|give me|i want)\s+(\d+|{words})\b", clean)
+    if not qty:
+        hindi_qty = re.search(r"\b(ek|do|teen) (?=(?:plates? |portions? )?(?:" + DISH.pattern + "))", clean)
+        if hindi_qty:
+            plan.quantity = {"ek": 1, "do": 2, "teen": 3}[hindi_qty[1]]
     if not qty:
         qty = re.search(rf"^(?:please )?(\d+|{words})\b", clean)
     if not qty:

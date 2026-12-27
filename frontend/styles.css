@@ -378,7 +378,7 @@ em {
   color: white;
   box-shadow: 0 6px 15px #5626d724;
 }
-.recording {
+button[data-act="listen"][aria-pressed="true"] {
   color: #d13558;
   background: #ffe9ed;
 }
@@ -1709,11 +1709,80 @@ input[type='checkbox'] {
   align-items: center;
   gap: 8px;
   cursor: pointer;
-  margin: 12px 0 0 2px;
+  margin: 0;
 }
 .aiChoice input {
   width: 16px;
   height: 16px;
   flex-shrink: 0;
   accent-color: var(--violet);
+}
+.chatSettings {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-top: 10px;
+}
+#voiceLanguage {
+  width: auto;
+  max-width: 118px;
+  flex: none;
+  color: #57497c;
+  border: 1px solid #dfdaf1;
+  border-radius: 9px;
+  margin: 0 0 0 auto;
+  padding: 6px;
+  font-size: 12px;
+  cursor: pointer;
+  background: #ffffffc9;
+}
+.micStatus {
+  font-weight: 700;
+  color: #aa224a;
+  white-space: nowrap;
+}
+button[data-act='read'][aria-pressed='true'] {
+  color: var(--violet);
+  background: #ede6ff;
+}
+.round[aria-pressed='true'] .icon {
+  display: none;
+}
+.round[aria-pressed='true']::before {
+  content: '';
+  width: 11px;
+  height: 11px;
+  border-radius: 2px;
+  background: currentColor;
+}
+.options .pick {
+  display: inline-block;
+  padding: 2px 7px;
+  font-size: 11px;
+  border-radius: 6px;
+  background: #f1ebff;
+  white-space: nowrap;
+}
+@media (max-width: 550px) {
+  .chatSettings {
+    align-items: flex-start;
+    gap: 6px;
+  }
+  .aiChoice {
+    font-size: 11px;
+    align-items: flex-start;
+  }
+  .micStatus {
+    font-size: 11px;
+  }
+  #voiceLanguage {
+    font-size: 11px;
+    padding: 4px;
+  }
+}
+
+.options button:has(.pick) {
+  background: #faf8ff;
+  border-color: #cfc1fb;
 }
